@@ -1,0 +1,7 @@
+cohort: human
+n_cases: 3                 # more on the way
+ct: [pre]                  # preoperative contrast CT only, no insufflated CT
+video: stereo              # robotic and conventional
+poses: tracked
+segmentations: [organs]
+ground_truth: []           # qualitative only; registration quality varies per case

@@ -1,0 +1,4 @@
+# Fuse posed depth maps into a reconstruction in CT frame
+method: tsdf               # tsdf | points
+voxel_mm: 2.0
+time_window_s: [0, 300]    # early minutes of surgery

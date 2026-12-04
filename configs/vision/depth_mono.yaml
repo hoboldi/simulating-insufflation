@@ -1,0 +1,5 @@
+# Depth Anything 3 on monocular frames
+model: depth-anything-3
+checkpoint: null           # set once chosen
+frame_stride: 1
+scale_from: poses          # poses (porcine) | stereo (human)

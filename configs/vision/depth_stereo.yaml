@@ -1,0 +1,4 @@
+# FoundationStereo on rectified stereo pairs (human cases)
+model: foundation-stereo
+checkpoint: null
+max_depth_mm: 300

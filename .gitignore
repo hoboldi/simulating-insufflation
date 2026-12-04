@@ -12,3 +12,17 @@ kick-off/animations/cache/
 
 # OS
 .DS_Store
+
+# Data and results never go into git (data stays on the cluster)
+data/*/*
+!data/*/.gitkeep
+outputs/*
+!outputs/.gitkeep
+logs/*
+!logs/.gitkeep
+configs/paths.yaml
+third_party/*
+!third_party/README.md
+
+# Notebooks
+.ipynb_checkpoints/

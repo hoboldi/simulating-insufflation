@@ -1,0 +1,7 @@
+cohort: porcine
+n_cases: 16
+ct: [pre, post]            # pre- and post-insufflation CT
+video: monocular
+poses: tracked
+segmentations: [vessels, ureters, tumour_mimic]   # organ segmentations coming
+ground_truth: [post_ct, camera_poses_inside_gas]
