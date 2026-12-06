@@ -26,3 +26,15 @@ third_party/*
 
 # Notebooks
 .ipynb_checkpoints/
+
+# Medical data and derived files: never commit, wherever they are written
+*.nrrd
+*.nii
+*.nii.gz
+*.npy
+*.npz
+*.h5
+
+# Local tool files
+.claude/
+.mcp.json

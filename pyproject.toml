@@ -15,7 +15,13 @@ kickoff = [
     "matplotlib>=3.11.2",
 ]
 # 3D vision (cluster); add torch, DA3, FoundationStereo deps here when we set them up
-vision = []
+vision = [
+    "h5py>=3.16.0",
+    "matplotlib>=3.11.2",
+    "opencv-python-headless>=5.1.0.95",
+    "pynrrd>=1.1.4",
+    "scipy>=1.18.1",
+]
 # Simulation (Pair A)
 simulation = []
 
