@@ -24,14 +24,14 @@ def _load_paths_config() -> dict:
 
 
 def data_root() -> Path:
-    """Root of the dataset (contains ``porcine/`` and ``human/``)."""
+    """Root of the dataset: one ``<case>/`` folder per case (see ``data/README.md``)."""
     env = os.environ.get("INSUFFLATION_DATA_ROOT")
     if env:
         return Path(env)
     cfg = _load_paths_config()
     if "data_root" in cfg:
         return Path(cfg["data_root"]).expanduser()
-    return REPO_ROOT / "data" / "raw"
+    return REPO_ROOT / "data"
 
 
 def output_root() -> Path:

@@ -14,8 +14,8 @@ kick-off/animations/cache/
 .DS_Store
 
 # Data and results never go into git (data stays on the cluster)
-data/*/*
-!data/*/.gitkeep
+data/*
+!data/README.md
 outputs/*
 !outputs/.gitkeep
 logs/*

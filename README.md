@@ -12,7 +12,7 @@ See [docs/plan.md](docs/plan.md) for the steps and [docs/data.md](docs/data.md) 
 
 ```
 configs/            YAML configs: paths (per machine), data cohorts, vision, simulation
-data/               gitignored; symlink to the dataset on the cluster (raw/ interim/ processed/)
+data/               gitignored; one symlink per case on the cluster (see data/README.md)
 docs/               plan, data notes, week-1 reading notes
 kick-off/           kick-off slides (Marp) and manim animations
 notebooks/          exploration, per pair
@@ -39,11 +39,14 @@ reports/            final report and figures
 
 ```bash
 uv sync                       # core + dev
-uv sync --group vision        # on the cluster
+uv sync --group vision        # on the cluster (torch, Depth Anything 3; xformers/gsplat on Linux only)
 uv sync --group kickoff       # slides/animations (needs: brew install cairo pkgconf)
 cp configs/paths.example.yaml configs/paths.yaml   # then set data_root
 uv run pytest
 ```
+
+`kickoff` and `vision` can't be synced together (manim and DA3 need different `decorator` versions).
+On macOS, set `KMP_DUPLICATE_LIB_OK=TRUE` before importing DA3 (torch and pycolmap each ship their own `libomp`).
 
 ## Conventions
 

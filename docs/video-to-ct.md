@@ -56,9 +56,9 @@ Naming: `a_to_b.apply(p)` moves points from frame `a` into frame `b`. This is th
 
 ```bash
 uv sync --group vision                                   # login node, before submitting
-uv run --no-sync python scripts/vision/explain_chain.py --case /path/to/<case>_training --frame 39:2873
-CASE_DIR=/path/to/<case>_training sbatch cluster/slurm/unproject_to_ct.sbatch
-CASE_DIR=/path/to/<case>_training sbatch cluster/slurm/unproject_to_ct.sbatch --frame 39:5000 --frame 37:100
+uv run --no-sync python scripts/vision/explain_chain.py --case data/<case>/<case>_training --frame 39:2873
+CASE_DIR=data/<case>/<case>_training sbatch cluster/slurm/unproject_to_ct.sbatch
+CASE_DIR=data/<case>/<case>_training sbatch cluster/slurm/unproject_to_ct.sbatch --frame 39:5000 --frame 37:100
 ```
 
 Results go to `outputs/porcine/<case>/unproject_to_ct/` (gitignored, stays on the cluster).

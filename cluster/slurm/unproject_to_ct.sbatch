@@ -7,7 +7,7 @@
 #SBATCH --mem=8G
 # CPU only: ray casting through the CT needs no GPU.
 # Submit from the repo root:
-#   CASE_DIR=/path/to/<case>_training sbatch cluster/slurm/unproject_to_ct.sbatch [--frame clip:frame ...]
+#   CASE_DIR=data/<case>/<case>_training sbatch cluster/slurm/unproject_to_ct.sbatch [--frame clip:frame ...]
 
 set -euo pipefail
 export PATH="$HOME/.local/bin:$PATH"

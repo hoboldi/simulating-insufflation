@@ -14,8 +14,11 @@ kickoff = [
     "manim>=0.22.1",
     "matplotlib>=3.11.2",
 ]
-# 3D vision (cluster); add torch, DA3, FoundationStereo deps here when we set them up
+# 3D vision (cluster); add FoundationStereo deps here when we set it up
 vision = [
+    # Depth Anything 3 with all extras (Gradio app + gsplat Gaussian head); pulls torch, torchvision, xformers
+    "depth-anything-3[all]",
+    "addict>=2.4.0",  # imported by DA3's model but missing from its dependencies
     "h5py>=3.16.0",
     "matplotlib>=3.11.2",
     "opencv-python-headless>=5.1.0.95",
@@ -24,6 +27,31 @@ vision = [
 ]
 # Simulation (Pair A)
 simulation = []
+
+[tool.uv.sources]
+# Pinned commit (also recorded in third_party/README.md)
+depth-anything-3 = { git = "https://github.com/ByteDance-Seed/Depth-Anything-3", rev = "3d835ec1a5802d64a8b8b15f817a1ab54809bfe4" }
+
+[tool.uv]
+# DA3 pins moviepy==1.0.3 (decorator<5) and manim needs decorator>=5: never sync both groups together
+conflicts = [[{ group = "kickoff" }, { group = "vision" }]]
+override-dependencies = [
+    # DA3 declares numpy<2, which clashes with our numpy>=2; its code runs on numpy 2
+    "numpy>=2.5.4",
+    # xformers (DA3) and gsplat (DA3 Gaussian head) are CUDA-only; DA3 falls back without them
+    "xformers; sys_platform == 'linux'",
+    "gsplat @ git+https://github.com/nerfstudio-project/gsplat.git@0b4dddf04cb687367602c01196913cde6a743d70 ; sys_platform == 'linux'",
+]
+
+[tool.uv.extra-build-dependencies]
+# gsplat imports torch in its setup.py (upstream installs it with --no-build-isolation)
+gsplat = [{ requirement = "torch", match-runtime = true }]
+
+# gsplat has no static metadata (needed for match-runtime); copied from its setup.py at the pinned commit
+[[tool.uv.dependency-metadata]]
+name = "gsplat"
+version = "1.5.2"
+requires-dist = ["ninja", "numpy", "jaxtyping", "rich>=12", "torch"]
 
 [build-system]
 requires = ["hatchling"]

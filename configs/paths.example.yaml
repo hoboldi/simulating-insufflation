@@ -1,4 +1,4 @@
 # Copy to configs/paths.yaml (gitignored) and set the paths for this machine.
 # INSUFFLATION_DATA_ROOT overrides data_root if set.
-data_root: /path/on/cluster/to/insufflation-data   # contains porcine/ and human/
+data_root: data                                    # one <case>/ folder per case
 output_root: outputs                                # runs/, figures/ go here
