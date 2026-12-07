@@ -43,6 +43,9 @@ override-dependencies = [
     "gsplat @ git+https://github.com/nerfstudio-project/gsplat.git@0b4dddf04cb687367602c01196913cde6a743d70 ; sys_platform == 'linux'",
 ]
 
+# open3d (DA3) 0.20 ships only manylinux_2_35 wheels; the cluster has glibc 2.34, 0.19 needs 2.31
+constraint-dependencies = ["open3d<0.20"]
+
 [tool.uv.extra-build-dependencies]
 # gsplat imports torch in its setup.py (upstream installs it with --no-build-isolation)
 gsplat = [{ requirement = "torch", match-runtime = true }]
