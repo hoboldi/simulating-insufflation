@@ -6,7 +6,6 @@
 #SBATCH --cpus-per-task=2
 #SBATCH --mem=8G
 #SBATCH --gres=gpu:RTX3090:1
-# CPU only: ray casting through the CT needs no GPU.
 # Submit from the repo root:
 #   CASE_DIR=data/<case>/<case>_training sbatch cluster/slurm/unproject_to_ct.sbatch [--frame clip:frame ...]
 

@@ -1,0 +1,13 @@
+diff --git a/pyproject.toml b/pyproject.toml
+index 6a11c7a..c3b25ed 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -19,7 +19,7 @@ dependencies = [
+     "einops",
+     "huggingface_hub",
+     "imageio",
+-    "numpy<2",
++    "numpy",
+     "opencv-python",
+     "xformers",
+     "open3d",
