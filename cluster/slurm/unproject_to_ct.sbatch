@@ -14,4 +14,4 @@ export PATH="$HOME/.local/bin:$PATH"
 cd "${SLURM_SUBMIT_DIR:?submit with sbatch from the repo root}"
 : "${CASE_DIR:?set CASE_DIR to the <case>_training folder}"
 
-uv run --no-sync python scripts/vision/unproject_to_ct.py --case "$CASE_DIR" "$@"
+uv run python scripts/vision/unproject_to_ct.py --case "$CASE_DIR" "$@"
