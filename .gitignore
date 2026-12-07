@@ -24,6 +24,7 @@ configs/paths.yaml
 third_party/*
 !third_party/README.md
 !third_party/patches/
+!third_party/depth-anything-3
 
 # Notebooks
 .ipynb_checkpoints/

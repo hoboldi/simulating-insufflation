@@ -1,0 +1,4 @@
+[submodule "third_party/depth-anything-3"]
+	path = third_party/depth-anything-3
+	url = https://github.com/ByteDance-Seed/depth-anything-3.git
+	ignore = dirty

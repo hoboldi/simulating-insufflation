@@ -1,22 +1,23 @@
 # third_party
 
-External model repos, cloned here (gitignored). Our edits to them live in `patches/`, which is tracked. Record the commit you used so runs are reproducible.
+External model repos, tracked as git submodules pinned to a commit. Our edits to them live in `patches/`, because a submodule records only the upstream commit, not local changes.
 
 | Repo | Used for | Commit | Patch |
 |---|---|---|---|
-| Depth Anything 3 | monocular depth (`vision/depth/mono.py`) | `3d835ec1a5802d64a8b8b15f817a1ab54809bfe4` | `patches/depth-anything-3.patch` |
+| Depth Anything 3 | monocular depth (`vision/depth/mono.py`) | `3d835ec1a5802d64a8b8b15f817a1ab54809bfe4` (submodule) | `patches/depth-anything-3.patch` |
 | FoundationStereo | stereo depth (`vision/depth/stereo.py`) | | |
 
 ## Depth Anything 3
 
-`pyproject.toml` installs DA3 as an editable path dependency from `third_party/depth-anything-3`, so the clone must exist before `uv sync --group vision`. Set it up once per machine (Mac and cluster), from the repo root:
+`pyproject.toml` installs DA3 as an editable path dependency from the `third_party/depth-anything-3` submodule, so the submodule must be checked out and patched before `uv sync --group vision`. Do this once per machine (Mac and cluster), from the repo root:
 
 ```bash
-git clone https://github.com/ByteDance-Seed/Depth-Anything-3 third_party/depth-anything-3
-git -C third_party/depth-anything-3 checkout 3d835ec1a5802d64a8b8b15f817a1ab54809bfe4
+git submodule update --init third_party/depth-anything-3
 git -C third_party/depth-anything-3 apply ../patches/depth-anything-3.patch
 uv sync --group vision
 ```
+
+`.gitmodules` sets `ignore = dirty`, so the patched files don't show up as changes in `git status`. Running `git submodule update` again does not remove the patch. A fresh `git submodule update --init` (for example after deleting the folder) needs the `apply` step again.
 
 The patch drops DA3's `numpy<2` pin (its code runs on numpy 2, and we need numpy>=2). DA3 is installed without its `[all]` extras, so the Gradio app and the gsplat Gaussian head are not available.
 
