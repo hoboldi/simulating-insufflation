@@ -5,6 +5,7 @@ Simulate how the abdomen deforms during CO2 insufflation, starting from the pre-
 ## Context to read first
 
 - `docs/context/project-overview.md`: goal, data, steps.
+- `docs/context/pair-a-plan.md`: work plan for the simulation pair (phases, dependencies, who does what).
 - `docs/context/bano-2012.md`: the method we reproduce (segmentation, meshes, E/nu values, inverse gravity, 12 mmHg pressure, evaluation metrics).
 - `docs/context/dejavu-2017.md`: FEM organ model setup, implicit Euler, attachments, image coupling.
 - `docs/context/endogsim.md`: material point method vs. FEM.
