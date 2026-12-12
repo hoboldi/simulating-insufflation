@@ -1,0 +1,32 @@
+# Personal / cluster-internal notes (never commit)
+CLAUDE.local.md
+
+# Data and anything derived from it (all data stays on the chair's cluster)
+*.h5
+*.hdf5
+*.nrrd
+*.nii
+*.nii.gz
+*.dcm
+*.mp4
+*.avi
+*.obj
+*.stl
+*.vtk
+*.vtu
+*.npy
+*.npz
+outputs/
+data/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Node
+node_modules/
+
+# OS
+.DS_Store
