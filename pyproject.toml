@@ -1,0 +1,12 @@
+[project]
+name = "simulating-insufflation"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "h5py>=3.16.0",
+    "matplotlib>=3.11.2",
+    "numpy>=2.4.6",
+    "pynrrd>=1.1.4",
+    "scipy>=1.17.1",
+    "trimesh>=5.2.4",
+]
