@@ -8,6 +8,7 @@ All CT data lives in DICOM patient space (LPS, mm). Volumes here are axis-aligne
 from __future__ import annotations
 
 import json
+import os
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,7 +19,27 @@ import nrrd
 import numpy as np
 import trimesh
 
-ATLAS_ROOT = Path("/home/data/max_fehrentz/atlas")
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _atlas_root() -> Path:
+    """Dataset root from env var ATLAS_ROOT, else from the gitignored `.env` in the repo root.
+
+    The cluster path is kept out of git. Copy `.env.example` to `.env` and fill it in.
+    """
+    value = os.environ.get("ATLAS_ROOT")
+    env_file = REPO_ROOT / ".env"
+    if not value and env_file.is_file():
+        for line in env_file.read_text().splitlines():
+            key, sep, val = line.strip().partition("=")
+            if sep and key.strip() == "ATLAS_ROOT":
+                value = val.strip().strip('"').strip("'")
+    if not value:
+        raise RuntimeError(f"ATLAS_ROOT not set: export it or put ATLAS_ROOT=... into {env_file} (see .env.example)")
+    return Path(value)
+
+
+ATLAS_ROOT = _atlas_root()
 
 # Outside the scan field of view the volumes hold this value (padding, not tissue).
 PADDING_HU = -8192

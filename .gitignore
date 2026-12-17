@@ -1,5 +1,6 @@
 # Personal / cluster-internal notes (never commit)
 CLAUDE.local.md
+.env
 docs/local/
 
 # Data and anything derived from it (all data stays on the chair's cluster)
