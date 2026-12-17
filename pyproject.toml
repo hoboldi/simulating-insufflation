@@ -3,10 +3,15 @@ name = "simulating-insufflation"
 version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = [
+    "fast-simplification>=0.2.0",
     "h5py>=3.16.0",
     "matplotlib>=3.11.2",
+    "nibabel>=5.5.0",
     "numpy>=2.4.6",
+    "plotly>=7.2.0",
     "pynrrd>=1.1.4",
+    "scikit-image>=0.26.0",
     "scipy>=1.17.1",
     "trimesh>=5.2.4",
+    "viser>=1.1.1",
 ]

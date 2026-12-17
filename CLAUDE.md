@@ -9,7 +9,9 @@ Simulate how the abdomen deforms during CO2 insufflation, starting from the pre-
 - `docs/context/bano-2012.md`: the method we reproduce (segmentation, meshes, E/nu values, inverse gravity, 12 mmHg pressure, evaluation metrics).
 - `docs/context/dejavu-2017.md`: FEM organ model setup, implicit Euler, attachments, image coupling.
 - `docs/context/endogsim.md`: material point method vs. FEM.
+- `docs/phase-0.md`: what has been built so far (debug interface, segmentation loading), how to start it, how it works, pitfalls, next steps. **Read this first when resuming.** Section 8 explains the branches (`simulation` = Phase 0 base, `sim-phase1-track-a` / `sim-phase1-track-b`) and how to work in parallel.
 - `CLAUDE.local.md` (not in git, if present): cluster paths and dataset format details.
+- `docs/local/phase-0-findings.md` (not in git, if present): per-case results, label folder mapping, open questions for Max.
 
 ## Rules
 
