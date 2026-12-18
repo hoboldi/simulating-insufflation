@@ -10,7 +10,8 @@ from pathlib import Path
 import h5py
 import numpy as np
 
-from insufflation.data.poses import FramePoses, load_hand_eye, load_registration, pose_from_unity
+from insufflation.data.poses import (FramePoses, load_hand_eye, load_registration, matrices_from_unity,
+                                     pose_from_unity)
 from insufflation.geometry.camera import Camera
 
 
@@ -45,7 +46,7 @@ class AtlasCase:
         The tracking sample that belongs to video frame i was recorded lag_frames earlier
         (docs/data.md).
         """
-        row = self.find_row(clip, frame - self.lag_frames)
+        row = self.row_of_video_frame(clip, frame)
         return None if row is None else self.poses_at_row(row)
 
     def poses_at_row(self, row):
@@ -60,6 +61,18 @@ class AtlasCase:
         """Camera position in the CT (N, 3) for every n-th tracked frame."""
         rows = np.flatnonzero(self.tracked)[::every]
         return np.array([self.poses_at_row(row).camera_position_in_ct() for row in rows])
+
+    def camera_to_ct_matrices(self, rows):
+        """camera_to_ct_pose as 4x4 matrices (N, 4, 4) for many rows at once (fast; no NaN checks:
+        pass tracked rows only)."""
+        lap = matrices_from_unity(self.lap_array_matrices[rows])
+        patient = matrices_from_unity(self.patient_array_matrices[rows])
+        return (self.patient_array_to_ct.as_matrix() @ np.linalg.inv(patient) @ lap
+                @ self.cam_to_lap_array.as_matrix())
+
+    def row_of_video_frame(self, clip, frame):
+        """The tracking row that belongs to a video frame (lag included), or None."""
+        return self.find_row(clip, frame - self.lag_frames)
 
     def find_row(self, clip, frame):
         rows = np.flatnonzero((self.clip_id == clip) & (self.frame_in_clip == frame))

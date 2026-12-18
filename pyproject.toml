@@ -39,8 +39,8 @@ vision = [
     "requests>=2.34.2",
     "safetensors>=0.8.0",
     "scipy>=1.18.1",
-    "torch>=2.15.0",
-    "torchvision>=0.29.2",
+    "torch>=2.14.1",
+    "torchvision>=0.29.1",
     "trimesh>=5.2.2",
     "typer>=0.29.3",
     "uvicorn>=0.56.0",
@@ -51,6 +51,15 @@ simulation = []
 
 [tool.uv.sources]
 depth-anything-3 = { path = "third_party/depth-anything-3", editable = true }
+# The cluster's GPU driver (535) supports CUDA <= 12.2; PyPI's torch is built for CUDA 13 and silently
+# falls back to the CPU there. CUDA 12.6 builds run on it. macOS keeps PyPI's torch.
+torch = [{ index = "pytorch-cu126", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cu126", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
 
 [tool.uv]
 # DA3 pins moviepy==1.0.3 (decorator<5) and manim needs decorator>=5: never sync both groups together

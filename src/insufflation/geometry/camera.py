@@ -38,6 +38,19 @@ class Camera:
         pixels, _ = cv2.projectPoints(points, no_rotation, no_translation, self.K, self.dist)
         return pixels.reshape(-1, 2)
 
+    def undistort(self, image):
+        """Image recorded through the lens -> the image an ideal pinhole camera with the same K sees.
+
+        Depth networks (DA3) assume a pinhole camera, so frames are undistorted before they go in.
+        Use with ``pinhole()``: the result is a camera with the same K and no distortion.
+        """
+        return cv2.undistort(image, self.K, self.dist, None, self.K)
+
+    def pinhole(self):
+        """This camera after ``undistort``: same K, no distortion, mask undistorted too."""
+        mask = cv2.undistort(self.mask, self.K, self.dist, None, self.K)
+        return Camera(K=self.K.copy(), dist=np.zeros(5), mask=np.where(mask > 127, 255, 0).astype(np.uint8))
+
     def image_circle(self):
         """Centre (u, v) and radius of the round endoscope image, in pixels."""
         v, u = np.nonzero(self.mask)

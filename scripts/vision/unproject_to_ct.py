@@ -14,12 +14,12 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-import cv2
 import numpy as np
 
 from insufflation.data.cases import AtlasCase
-from insufflation.data.ct import GAS_HU, CTVolume, load_body_surface
+from insufflation.data.ct import GAS_HU, CTVolume, cast_rays, load_body_surface
 from insufflation.data.poses import FramePoses
+from insufflation.data.video import read_frame
 from insufflation.paths import output_root
 from insufflation.viz import video_ct as figures
 
@@ -95,25 +95,6 @@ def place_frame_in_ct(case, ct, clip, frame, stride):
                      camera=poses.camera_position_in_ct())
 
 
-def cast_rays(camera, ct, poses, pixels):
-    """For each pixel (N, 2): the CT point it sees (N, 3), how far in front of the camera that is
-    (N,), and how directly the surface faces the camera (N,). NaN where no tissue is hit."""
-    rays_in_camera = camera.pixel_to_ray(pixels)  # unit directions in the camera frame
-    start = poses.camera_position_in_ct()
-    # A direction in the CT = where a point 1 mm along the ray lands, minus where the camera is.
-    rays_in_ct = poses.camera_to_ct(rays_in_camera) - start
-
-    distance = ct.first_surface_along_rays(start, rays_in_ct).reshape(-1, 1)
-    hits = start + distance * rays_in_ct
-    depth = distance[:, 0] * rays_in_camera[:, 2]  # how far in front of the camera (its z)
-
-    facing = np.full(len(hits), np.nan)
-    hit = ~np.isnan(depth)
-    normals = ct.surface_normals(hits[hit])
-    facing[hit] = np.clip(-np.sum(normals * rays_in_ct[hit], axis=1), 0, 1)  # cos(angle between them)
-    return hits, depth, facing
-
-
 def check_camera_is_in_gas(case, ct, out):
     """Every tracked camera position should lie in the gas of the post-insufflation CT."""
     hu = ct.sample(case.camera_positions_in_ct(every=10))
@@ -144,17 +125,6 @@ def on_grid(values, in_image):
     grid = np.full(in_image.shape + values.shape[1:], np.nan)
     grid[in_image] = values
     return grid
-
-
-def read_frame(path, index):
-    """One video frame as RGB (height, width, 3)."""
-    video = cv2.VideoCapture(str(path))
-    video.set(cv2.CAP_PROP_POS_FRAMES, index)
-    ok, bgr = video.read()
-    video.release()
-    if not ok:
-        raise RuntimeError(f"cannot read frame {index} of {path}")
-    return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
 
 
 def parse_args():

@@ -21,6 +21,13 @@ uv sync --group vision
 
 The patch drops DA3's `numpy<2` pin (its code runs on numpy 2, and we need numpy>=2). DA3 is installed without its `[all]` extras, so the Gradio app and the gsplat Gaussian head are not available.
 
+Weights come from Hugging Face. Download them once on the login node; the Slurm job runs offline:
+
+```bash
+uv run --no-sync hf download depth-anything/DA3NESTED-GIANT-LARGE-1.1   # default (configs/vision/depth_mono.yaml)
+uv run --no-sync hf download depth-anything/DA3-SMALL                   # small, for CPU smoke tests
+```
+
 If you change the DA3 code, regenerate the patch so the change is tracked:
 
 ```bash

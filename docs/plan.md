@@ -15,8 +15,8 @@ and use laparoscope video to make the simulation patient-specific.
 - [ ] Get to know the dataset: one porcine and one human case end to end
 - [ ] Video <-> CT visualiser (`viz/video_ct.py`, `scripts/vision/visualize_case.py`)
 - [ ] Check: tracked camera positions lie inside the gas in the post-insufflation CT (`evaluation/checks.py`)
-- [ ] Run DA3 on porcine frames; give it metric scale from the poses
-- [ ] Unproject into the CT, compare with the post-insufflation CT surface
+- [x] Run DA3 on porcine frames; give it metric scale from the poses (`scripts/vision/run_depth.py`)
+- [ ] Unproject into the CT, compare with the post-insufflation CT surface (`run_depth.py` per window, `reconstruct_case.py` whole case; `evaluation/metrics.py`)
 - [ ] FoundationStereo on the human stereo video
 
 ## Open questions

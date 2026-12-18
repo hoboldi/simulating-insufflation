@@ -50,6 +50,14 @@ class FramePoses:
         points = self.cam_to_lap_array.undo(points)
         return points
 
+    def camera_to_ct_pose(self):
+        """The four moves as one pose. Its inverse is what vision models call the extrinsics
+        (world-to-camera, here CT-to-camera, in mm)."""
+        return (self.cam_to_lap_array
+                .then(self.lap_array_to_tracker)
+                .then(self.patient_array_to_tracker.inverse())
+                .then(self.patient_array_to_ct))
+
     def camera_position_in_ct(self):
         return self.camera_to_ct([0, 0, 0])  # the camera sits at the origin of its own frame
 
@@ -88,10 +96,17 @@ def pose_from_unity(matrix):
     The export uses a Unity viewer's convention: metres, and LEFT-handed axes, which here means y and
     z swapped. Swapping y and z back (in the rows and the columns) makes the axes right-handed again.
     """
-    matrix = matrix.astype(float)
-    rotation = matrix[:3, :3][Y_Z_SWAPPED][:, Y_Z_SWAPPED]
-    shift = matrix[:3, 3][Y_Z_SWAPPED] * 1000
-    return Pose(rotation, shift)
+    return Pose.from_matrix(matrices_from_unity(matrix))
+
+
+def matrices_from_unity(matrices):
+    """pose_from_unity for a stack of 4x4 matrices (..., 4, 4) at once, as 4x4 matrices in mm."""
+    matrices = np.asarray(matrices, dtype=float)
+    out = np.zeros_like(matrices)
+    out[..., :3, :3] = matrices[..., :3, :3][..., Y_Z_SWAPPED, :][..., :, Y_Z_SWAPPED]
+    out[..., :3, 3] = matrices[..., :3, 3][..., Y_Z_SWAPPED] * 1000
+    out[..., 3, 3] = 1
+    return out
 
 
 Y_Z_SWAPPED = [0, 2, 1]  # take x, then z, then y

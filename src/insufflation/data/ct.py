@@ -22,6 +22,15 @@ class CTVolume:
         self.spacing = np.diag(steps)                   # mm per voxel along i, j, k
         self.origin = np.array(header["space origin"])  # CT position of voxel (0, 0, 0)
 
+    @classmethod
+    def from_array(cls, hu, spacing, origin):
+        """A CT from an HU array (i, j, k) with mm per voxel and the position of voxel (0, 0, 0)."""
+        ct = cls.__new__(cls)
+        ct.hu = np.asarray(hu, dtype=np.int16)
+        ct.spacing = np.asarray(spacing, dtype=float)
+        ct.origin = np.asarray(origin, dtype=float)
+        return ct
+
     def first_surface_along_rays(self, start, directions, max_mm=250, step_mm=0.5):
         """Distance (mm) from start along each direction to the first tissue after gas; NaN if none.
 
@@ -70,3 +79,22 @@ def load_body_surface(path, keep=20000):
     with open(path) as f:
         vertices = [line.split()[1:4] for line in f if line.startswith("v ")]
     return np.array(vertices[:: max(1, len(vertices) // keep)], dtype=float)
+
+
+def cast_rays(camera, ct, poses, pixels):
+    """For each pixel (N, 2): the CT point it sees (N, 3), how far in front of the camera that is
+    (N,), and how directly the surface faces the camera (N,). NaN where no tissue is hit."""
+    rays_in_camera = camera.pixel_to_ray(pixels)  # unit directions in the camera frame
+    start = poses.camera_position_in_ct()
+    # A direction in the CT = where a point 1 mm along the ray lands, minus where the camera is.
+    rays_in_ct = poses.camera_to_ct(rays_in_camera) - start
+
+    distance = ct.first_surface_along_rays(start, rays_in_ct).reshape(-1, 1)
+    hits = start + distance * rays_in_ct
+    depth = distance[:, 0] * rays_in_camera[:, 2]  # how far in front of the camera (its z)
+
+    facing = np.full(len(hits), np.nan)
+    hit = ~np.isnan(depth)
+    normals = ct.surface_normals(hits[hit])
+    facing[hit] = np.clip(-np.sum(normals * rays_in_ct[hit], axis=1), 0, 1)  # cos(angle between them)
+    return hits, depth, facing

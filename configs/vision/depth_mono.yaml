@@ -1,5 +1,21 @@
-# Depth Anything 3 on monocular frames
-model: depth-anything-3
-checkpoint: null           # set once chosen
-frame_stride: 1
-scale_from: poses          # poses (porcine) | stereo (human)
+# Depth Anything 3 on monocular (porcine) frames: scripts/vision/run_depth.py
+# Every value can be overridden on the command line (--views 8, --step 10, ...).
+# The same windows (views, step, baselines) set the chunks of the whole-case run (reconstruct_case.py).
+
+# DA3 is told the tracked camera -> CT poses; the mm scale comes from the tracked camera path.
+# Hugging Face name or local folder. Smaller and faster: depth-anything/DA3-LARGE-1.1,
+# DA3-SMALL (CPU smoke tests).
+checkpoint: depth-anything/DA3NESTED-GIANT-LARGE-1.1
+process_res: 504           # DA3 resizes the longer image side to this (multiple of 14)
+
+# Windows of frames (vision/depth/windows.py)
+views: 16                  # frames per window
+step: 15                   # frames between them (50 fps: 0.3 s, so a window spans 4.5 s)
+windows: 5                 # how many windows find_windows picks per case
+min_baseline_mm: 20        # the camera must move at least this much within a window ...
+max_baseline_mm: 80        # ... and not so far that the frames stop overlapping
+
+# Outputs
+save_stride: 2             # keep every n-th pixel of the depth maps in depth.npz
+points_stride: 8           # every n-th pixel becomes a point in the CT (points.npz)
+compare_stride: 4          # cast a CT ray every n-th pixel of the middle frame (--compare-ct)

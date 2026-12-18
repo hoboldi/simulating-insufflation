@@ -22,6 +22,13 @@ class Pose:
         """From a 4x4 matrix [[R, shift], [0, 0, 0, 1]], the usual way to store a pose in one array."""
         return Pose(matrix[:3, :3], matrix[:3, 3])
 
+    def as_matrix(self):
+        """The 4x4 matrix [[R, shift], [0, 0, 0, 1]]."""
+        matrix = np.eye(4)
+        matrix[:3, :3] = self.rotation.as_matrix()
+        matrix[:3, 3] = self.shift
+        return matrix
+
     def apply(self, points):
         """Move points (3,) or (N, 3) into the new frame: rotate, then shift."""
         return self.rotation.apply(points) + self.shift

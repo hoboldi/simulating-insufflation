@@ -47,3 +47,18 @@ def test_pixel_ray_goes_forward_in_the_camera(case):
     """The middle pixel's ray points along +z of the camera (OpenCV: z forward)."""
     ray = case.camera.pixel_to_ray([[case.camera.K[0, 2], case.camera.K[1, 2]]])[0]
     assert ray[2] > 0.99
+
+
+def test_vectorised_chain_matches_frame_poses(case, tracked_rows):
+    """AtlasCase.camera_to_ct_matrices (all rows at once) == FramePoses.camera_to_ct_pose (one row)."""
+    matrices = case.camera_to_ct_matrices(tracked_rows)
+    for row, matrix in zip(tracked_rows, matrices):
+        assert np.allclose(case.poses_at_row(row).camera_to_ct_pose().as_matrix(), matrix, atol=1e-4)  # mm
+
+
+def test_find_windows_respects_the_baseline_range(case):
+    from insufflation.vision.depth.windows import find_windows
+    windows = find_windows(case, views=8, step=15, count=3, min_baseline_mm=10, max_baseline_mm=80)
+    for window in windows:
+        assert 10 <= window.baseline_mm <= 80
+        assert case.tracked[window.rows].all()
