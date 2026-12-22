@@ -132,6 +132,7 @@ def main():
     ap.add_argument("--pressure-mmhg", type=float, default=None)
     ap.add_argument("--E-viscera", type=float, default=None)
     ap.add_argument("--nu-wall", type=float, default=None)
+    ap.add_argument("--E-wall", type=float, default=None, help="override the wall E (Pa); synthetic tests only")
     ap.add_argument("--no-gravity", action="store_true")
     ap.add_argument("--duration", type=float, default=None)
     ap.add_argument("--ramp", type=float, default=None)
@@ -147,6 +148,8 @@ def main():
     ap.add_argument("--contact-correction", default=None, choices=["linear", "uncoupled"])
     ap.add_argument("--contact-alarm", type=float, default=None, help="override contact.alarm_mm")
     ap.add_argument("--contact-dist", type=float, default=None, help="override contact.contact_mm")
+    ap.add_argument("--contact-intersection", default=None, choices=["localmin", "minproximity"])
+    ap.add_argument("--no-lmd-filter", action="store_true", help="LocalMinDistance without its cone filter")
     ap.add_argument("--transient-inverted", type=int, default=None,
                     help="do not abort on up to this many inverted tets during the run (checked again at the end)")
     ap.add_argument("--pressure-on-viscera", action="store_true",
@@ -161,6 +164,8 @@ def main():
     sc = copy.deepcopy(cfg["sim"])
     if a.E_viscera is not None:
         sc["materials"]["abdominal_viscera"]["E"] = a.E_viscera
+    if a.E_wall is not None:
+        sc["materials"]["wall"]["E"] = a.E_wall
     if a.nu_wall is not None:
         sc["materials"]["wall"]["nu"] = a.nu_wall
     p_mmhg = sc["pressure_mmhg"] if a.pressure_mmhg is None else a.pressure_mmhg
@@ -205,6 +210,8 @@ def main():
         mesh["contact"] = {"wall_faces": mesh["free_wall"][okw], "visc_faces": mesh["free_abdo"][oka],
                            "alarm_mm": cc["alarm_mm"], "contact_mm": cc["contact_mm"], "mu": cc["mu"]}
         sc["checks"]["max_penetration_mm"] = cc["max_penetration_mm"]
+        mesh["contact"]["intersection"] = a.contact_intersection or cc.get("intersection", "localmin")
+        mesh["contact"]["lmd_filter"] = not a.no_lmd_filter and bool(cc.get("lmd_filter", True))
         mesh["contact"]["correction"] = a.contact_correction or cc.get("correction", "linear")
         if cc.get("models"):
             mesh["contact"]["models"] = {"coll_wall": tuple(cc["models"]["wall"]), "coll_visc": tuple(cc["models"]["viscera"])}

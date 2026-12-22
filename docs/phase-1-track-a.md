@@ -241,8 +241,22 @@ C2 attempts on the synthetic torso (2026-12-22):
 7. `synth_contact_p5` (fixed mesh, default settings): got to load 0.65 (cavity 18.4 -> 30 L), then 1 inverted
    flat surface tet (quality 0.10) and one node 1.2 mm inside, again at the back corner between viscera and
    diaphragm. The uncoupled correction moves single nodes, which can flatten such tets for a step.
-8. now: `synth_contact_p7`, same, but a few transient inversions do not abort the run
-   (`--transient-inverted 20`); the pass criteria are checked on the final state.
+8. `synth_contact_p7` (transient inversions allowed): blew up during the ramp, cavity 18.4 -> 42.5 L, front lift
+   135 mm, wall volume -6 %, 38 inverted tets, **all in the front wall** (none at the interface). The synthetic
+   torso (18 L cavity, wide flat front) cannot carry 12 mmHg with Bano's wall E = 24 kPa; the tied synthetic run
+   without contact also failed (`synth_pressure`). Not a contact problem.
+9. For the synthetic test only, the wall E is raised x3 (72 kPa, `--E-wall`), so the deformation is in the range of
+   the real pig (front lift ~50 mm). Own choice for the regression test; the real runs keep Bano's values.
+   `synth_contact_p8` (default contact settings) and job 98014 `synth_contact_p9` (ramp 3 s, alarm 6 mm): both
+   reach 12 mmHg, **at rest (p99 speed 0.07 mm/s), 0 inverted tets**, cavity 18.4 -> 23.7 L, lift 46 mm; but 17
+   of ~2000 viscera nodes end 1-4.4 mm inside the wall (p99 0.07 mm), all at one corner (back right, viscera
+   against diaphragm, z ~ 445-455). Identical in p8 and p9, so not a step-size or alarm question. The penetration
+   appears at t = 0.8-1.2 s while the wall corner moves 4-6 mm towards the viscera, then stays constant. The
+   triangles there are in the collision models.
+10. `MinProximityIntersection` with surface normals (pushes back along the triangle normal): 20-30k contacts, 18-22 s
+    per step, stopped (too slow for this session).
+11. now: `synth_contact_p12`: LocalMinDistance without its cone filter (`filterIntersection` is on by default and
+    can drop contacts at sharp corners), local; job 98017 `synth_contact_p13`: contact distance 1.5 mm, alarm 4 mm.
 
 Contact solver notes: `GenericConstraintSolver` no longer exists in SOFA 26.06 (use `BlockGaussSeidelConstraintSolver`).
 `LinearSolverConstraintCorrection` with SparseLDL did not finish one step in 150 s (thousands of contacts: each needs

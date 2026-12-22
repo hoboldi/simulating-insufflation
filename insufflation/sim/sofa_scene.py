@@ -92,8 +92,13 @@ def run(mesh: dict, cfg_sim: dict, *, rest: np.ndarray, start: np.ndarray, gravi
         root.addObject("CollisionPipeline")
         root.addObject("BruteForceBroadPhase")
         root.addObject("BVHNarrowPhase")
-        root.addObject("LocalMinDistance", alarmDistance=float(ct["alarm_mm"]), contactDistance=float(ct["contact_mm"]),
-                       angleCone=0.0)
+        if ct.get("intersection", "localmin") == "minproximity":
+            # pushes along the triangle normal, also for a point that is already slightly behind the triangle
+            root.addObject("MinProximityIntersection", alarmDistance=float(ct["alarm_mm"]),
+                           contactDistance=float(ct["contact_mm"]), useSurfaceNormals=True)
+        else:
+            root.addObject("LocalMinDistance", alarmDistance=float(ct["alarm_mm"]), contactDistance=float(ct["contact_mm"]),
+                           angleCone=0.0, filterIntersection=bool(ct.get("lmd_filter", True)))
         root.addObject("CollisionResponse", response="FrictionContactConstraint", responseParams=f"mu={ct['mu']}")
     else:
         root.addObject("DefaultAnimationLoop")
