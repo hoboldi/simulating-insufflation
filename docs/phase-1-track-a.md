@@ -195,10 +195,20 @@ Plan and status (update after each step):
 | Step | What | Pass criterion | State |
 |---|---|---|---|
 | C0 | case coordinates out of the public config (`docs/local/bano_case03.local.yaml`, merged by `load_config`) | | done |
-| C1 | mesh with separate bodies from the r2 regions: conforming CGAL mesh, all wall/viscera interface nodes split, tets that share no face with their own body relabelled, viscera surface moved inward by a small gap; kidney area tied | volumes within 2 %, no inverted tets, no hanging tets, gap > 0 | open |
-| C2 | SOFA contact scene on the synthetic torso (FreeMotionAnimationLoop, Lagrangian frictionless contact) | viscera < 1 mm inside the wall, nothing inverted, at rest | open |
-| C3 | real pig: pressure on the inner wall, no gravity; then gravity (inverse + forward) with contact | same checks | open |
-| C4 | full run, evaluation, variant A with contact, viewer | | open |
+| C1 | mesh with separate bodies (`bano_mesh.py --variant contact`): conforming CGAL mesh of the r2 regions; pieces of a body joined only by an edge/node relabelled (`contact_mesh.relabel_islands`); all abdominal-viscera interface nodes split except the area around the kidneys (`crack_contact`); free viscera surface moved 1 mm inward (`inward_gap`) | volumes within 2 % (the 1 mm gap costs ~3 % of the viscera volume), no inverted tets, no hanging tets | done: synthetic and real (`contact_coarse_smooth2`) |
+| C2 | SOFA contact on the synthetic torso (`bano_sim.py --contact`): FreeMotionAnimationLoop, BlockGaussSeidelConstraintSolver, LocalMinDistance (alarm 3 mm, contact 0.5 mm), FrictionContactConstraint mu=0, wall triangles vs viscera points, UncoupledConstraintCorrection | viscera < 1 mm inside the wall, nothing inverted, at rest | running |
+| C3 | real pig: same, gravity (inverse + forward) and 12 mmHg on the free inner wall | same checks | open |
+| C4 | evaluation, variant A with contact, viewer | | open |
+
+Kidneys for the attachment: nnInteractive, prompts `outputs/bano03/prompts/pre_kidneys.json` (one coronal box and one
+point per kidney, placed on the CT by eye, not from manual labels). The left mask probably includes some tissue next
+to the kidney (283 vs 226 mL); it only defines the attachment area, which is also limited to the back half of the
+interface (posterior of the block centroid of each axial slice), within `contact.tie_margin_mm`.
+
+Contact solver notes: `GenericConstraintSolver` no longer exists in SOFA 26.06 (use `BlockGaussSeidelConstraintSolver`).
+`LinearSolverConstraintCorrection` with SparseLDL did not finish one step in 150 s (thousands of contacts: each needs
+a solve); `UncoupledConstraintCorrection` runs at ~3 s per step. The penetration check is now exact (closest point
+on the closed inner wall surface, free + tied faces).
 
 Assumptions for stage 6 [A]: frictionless contact; the abdominal viscera are attached to the back wall around the
 kidneys (kidneys from nnInteractive, attachment = interface within a margin of the kidneys), elsewhere free; the
