@@ -50,6 +50,11 @@ Checks (`check_regions`): volumes; one component per region; no unassigned body 
 blocks never 6-adjacent (diaphragm separates them); cavity never touches the outside; overlap with BM 23/24/25;
 depth of BM 24 voxels inside our cavity (inner wall surface check). Images: `outputs/bano03/png/regions_pre*.png`.
 
+**Pelvic limit** (`regions.pelvic_limit_z_mm`, added 2026-12-22): the abdominal blocks of both scans end at the
+same axial plane, the cranial end of the pubic symphysis. It is read on the pre CT bone and mapped into the post CT
+with the registration (so `register` runs before `build_post`). Reason: the pre prompts reached down the rectum, the
+post ones did not, which gave a pre/post mismatch at the pelvis. Assumption, not from Bano.
+
 **Post** CT (evaluation only, never used for the simulation): nnInteractive "abdominal_viscera" block; gas cavity =
 largest component below -900 HU inside the body; abdominal cavity = gas cavity ∪ viscera, closed and filled.
 
@@ -166,6 +171,12 @@ the parent's MechanicalObject). Loads are ramped with a smooth step by a Python 
   failure): NaN, inverted tets, displacement > 300 mm, wall volume change > 5 %, p99 node speed at the end
   > 5 mm/s (not at rest), viscera nodes behind the wall-side slit faces (penetration, flagged > 10 mm).
 - `--wall-only`: only wall + diaphragm tets, pressure on the whole abdominal cavity surface (Bano's wall test).
+- `--pressure-on-viscera` (**deviation from Bano**, who loads the wall only): the gas pressure also acts on the
+  free viscera side of the slit. Faces of tets that share no face with the rest of the mesh (all 4 faces on the
+  boundary: they hang on an edge or a node inside the slit, a defect of the node split) are left out, otherwise such
+  a tet spins away.
+- `--no-pressure-tangent`: `SurfacePressureForceField` without its tangent stiffness (gave the same result as with
+  it in the main case; not needed).
 - Sensitivity options: `--pressure-mmhg`, `--E-viscera`, `--nu-wall`, `--reuse-gravity <run>` (same mesh and
   materials only), `--dt`, `--settle`, `--fp-iters`.
 - Fine meshes (~40k nodes): LDL is too slow, use `--solver cg --cg-iters 600` (checked against LDL on the coarse mesh:
@@ -176,6 +187,9 @@ the parent's MechanicalObject). Loads are ramped with a smooth step by a Python 
 
 ## Stage 5: evaluation, figures, viewer
 
+- Two evaluation ranges: the main one starts at the caudal end of the current abdominal block (the pelvic limit);
+  `eval.z_min_incl_pelvis_mm` gives a second range that includes the pelvic part still present in older meshes.
+  Medians are the `q2` values.
 - `scripts/bano_eval.py sim --surfaces outputs/bano03/sim/<run>/surfaces_final.npz --name <run>` → metrics json.
 - `scripts/bano_figures.py --run <run>` → contours of the result on the registered post CT (PNG in `outputs/`).
 - `scripts/bano_pack_viewer.py --runs <run> ...` → small files in `outputs/bano03/viewer/`, then the viewer

@@ -20,8 +20,9 @@ if [ $SKIPSEG = 0 ]; then
     ~/envs/nnint/bin/python scripts/bano_nnint.py run --phase post --regions abdominal_viscera
   fi
 fi
-echo "== stage 1: regions"; $PY scripts/bano_regions.py build; $PY scripts/bano_regions.py build_post
-echo "== stage 2: evaluation"; $PY scripts/bano_eval.py register; $PY scripts/bano_eval.py surfaces; $PY scripts/bano_eval.py baseline
+echo "== stage 1+2: regions, registration (the post masks use it for the pelvic limit), evaluation surfaces"
+$PY scripts/bano_regions.py build; $PY scripts/bano_eval.py register; $PY scripts/bano_regions.py build_post
+$PY scripts/bano_eval.py surfaces; $PY scripts/bano_eval.py baseline
 echo "== stage 3: meshes"
 conda activate mesh
 python scripts/bano_mesh.py --variant tied --level coarse --synthetic

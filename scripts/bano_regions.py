@@ -80,6 +80,12 @@ def cmd_build(cfg, a):
         m = seg_work(cfg, "pre", r)
         if m is not None:
             thor |= m
+    lim = rc.get("pelvic_limit_z_mm")
+    if lim is not None:  # same anatomical limit as in the post CT (see config)
+        g0 = w["grid"]
+        zc = g0.origin[2] + np.arange(abdo.shape[2]) * g0.spacing[2]
+        print(f"pelvic limit z >= {lim}: removes {int(abdo[:, :, zc < lim].sum())} voxels of the abdominal block")
+        abdo[:, :, zc < lim] = False
     labels, log = R.build_regions(w, abdo, thor, rc)
     chk = R.check_regions(labels, w)
     chk["build_log"] = log
@@ -110,6 +116,15 @@ def cmd_build_post(cfg, a):
     sp = g.spacing
     body = w["body"]
     abdo = seg_work(cfg, "post", "abdominal_viscera")
+    lim = rc.get("pelvic_limit_z_mm")
+    cranial = np.ones(body.shape, bool)
+    if lim is not None:
+        # plane z_pre = lim, mapped into the post grid with the registration (post -> pre)
+        t = np.asarray(json.loads((out_dir(cfg) / "eval" / "registration.json").read_text())["T_post_to_pre"])
+        ii, jj, kk = [g.origin[d] + np.arange(body.shape[d]) * sp[d] for d in range(3)]
+        zpre = t[2, 0] * ii[:, None, None] + t[2, 1] * jj[None, :, None] + t[2, 2] * kk[None, None, :] + t[2, 3]
+        cranial = zpre >= lim
+        abdo = abdo & cranial
     dist_skin = ndimage.distance_transform_edt(body, sampling=sp)
     gas = (w["ct"] < rc["gas_hu"]) & body & (dist_skin > 2.0)
     lab, n = ndimage.label(gas)
@@ -121,7 +136,7 @@ def cmd_build_post(cfg, a):
     abdo = abdo & body & ~cavity_gas
     abdo = R.largest_component(R.fill_holes_3d_and_slices(ndimage.binary_closing(abdo, R.ball(3.0 / sp))) & ~cavity_gas)
     cavity = R.fill_holes_3d_and_slices(ndimage.binary_closing(cavity_gas | abdo, R.ball(3.0 / sp)))
-    cavity = R.largest_component(cavity & body)
+    cavity = R.largest_component(cavity & body & cranial)
     vox_ml = float(np.prod(sp)) / 1000
     info = {"gas_cavity_ml": float(cavity_gas.sum() * vox_ml), "abdo_ml": float(abdo.sum() * vox_ml),
             "abdominal_cavity_ml": float(cavity.sum() * vox_ml), "body_ml": float(body.sum() * vox_ml)}

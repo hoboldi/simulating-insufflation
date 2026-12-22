@@ -44,6 +44,24 @@ def wall_only(m):
     return out
 
 
+def hinge_faces(tets, faces):
+    """Mask of `faces` that belong to a tet whose 4 faces are all on the boundary: it shares no face with the rest
+    of the mesh and hangs on an edge or a vertex (a pinch of the slit). It has no stiffness against rotation, so
+    pressure on it makes it spin away (case 03, tet 40268)."""
+    keyset = {}
+    for t in tets:
+        for f in ((0, 1, 2), (0, 1, 3), (0, 2, 3), (1, 2, 3)):
+            k = tuple(sorted(t[list(f)]))
+            keyset[k] = keyset.get(k, 0) + 1
+    nb = np.array([sum(keyset[tuple(sorted(t[list(f)]))] == 1 for f in ((0, 1, 2), (0, 1, 3), (0, 2, 3), (1, 2, 3)))
+                   for t in tets])
+    owner = {}
+    for ti, t in enumerate(tets):
+        for f in ((0, 1, 2), (0, 1, 3), (0, 2, 3), (1, 2, 3)):
+            owner.setdefault(tuple(sorted(t[list(f)])), ti)
+    return np.array([nb[owner[tuple(sorted(f))]] >= 4 for f in faces], bool)
+
+
 def load_mesh(cfg, name, only_wall=False):
     z = np.load(out_dir(cfg) / "mesh" / f"{name}.npz")
     m = {k: z[k] for k in z.files}
@@ -121,6 +139,11 @@ def main():
     ap.add_argument("--cg-iters", type=int, default=None)
     ap.add_argument("--settle", type=float, default=None)
     ap.add_argument("--fp-iters", type=int, default=None, help="fixed-point iterations of the gravity compensation")
+    ap.add_argument("--pressure-on-viscera", action="store_true",
+                    help="DEVIATION from Bano: the gas pressure also acts on the free viscera side of the slit")
+    ap.add_argument("--no-pressure-tangent", action="store_true",
+                    help="SurfacePressureForceField without its (non-symmetric) tangent stiffness; the load is then "
+                         "explicit in each step. Needed for pressure on both sides of the slit (LDL blew up).")
     ap.add_argument("--reuse-gravity", default=None, help="take rest shape + gravity state from this run (same mesh "
                     "and materials only, e.g. for the pressure variations)")
     a = ap.parse_args()
@@ -151,16 +174,29 @@ def main():
         sc["cg_iterations"] = a.cg_iters
     if a.settle is not None:
         sc["settle_s"] = a.settle
+    if a.no_pressure_tangent:
+        sc["pressure_tangent_stiffness"] = False
     if a.fp_iters is not None:
         sc["gravity_fixed_point_iters"] = a.fp_iters
     mesh = load_mesh(cfg, a.mesh, a.wall_only)
+    if a.pressure_on_viscera:
+        # free_abdo is oriented outward of the viscera tets, like free_wall for the wall tets: same flip rule
+        fa = mesh["free_abdo"]
+        keep = ~hinge_faces(mesh["tets"], fa)
+        log(f"pressure on viscera: {len(fa)} slit faces, {int((~keep).sum())} left out (faces of viscera tets "
+            f"that share no face with the mesh: all 4 faces on the boundary, no stiffness against rotation)")
+        fa = fa[keep]
+        fa = fa[:, ::-1] if sc.get("flip_pressure_faces") else fa
+        mesh["pressure_faces"] = np.vstack([mesh["pressure_faces"], fa])
     x_ct = mesh["points"]
     g = np.asarray(sc["gravity_dir"], float) * sc["gravity"]
     log(f"mesh {a.mesh}: {len(x_ct)} nodes, {len(mesh['tets'])} tets, fixed {len(mesh['fixed'])}, "
         f"pressure faces {len(mesh['pressure_faces'])}; materials {sc['materials']}; p={p_mmhg} mmHg; g={g}")
     summary = {"name": name, "mesh": a.mesh, "wall_only": a.wall_only, "ramp_s": sc["ramp_s"],
                "linear_solver": sc.get("linear_solver", "cg"), "dt": sc["dt"], "steps": a.steps, "pressure_mmhg": p_mmhg, "materials": sc["materials"],
-               "gravity": None if a.no_gravity else g.tolist(), "fixed_nodes": int(len(mesh["fixed"])), "runs": {}}
+               "gravity": None if a.no_gravity else g.tolist(),
+               "pressure_on_viscera": a.pressure_on_viscera,
+               "pressure_tangent_stiffness": sc.get("pressure_tangent_stiffness", True), "fixed_nodes": int(len(mesh["fixed"])), "runs": {}}
     dur = a.duration or (sc["ramp_s"] + sc["settle_s"])
     rest, start = x_ct.copy(), x_ct.copy()
     use_g = a.steps in ("gravity", "full") and not a.no_gravity

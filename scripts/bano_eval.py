@@ -129,6 +129,10 @@ def evaluate(cfg, sim: dict, name: str, start: dict | None = None) -> dict:
     pre = load_surfaces(out_dir(cfg) / "eval" / "pre_surfaces.npz")
     zr = roi(cfg)
     res = {"name": name, "z_range": zr, "metric": Q.compare(sim, gt, zr)}
+    zp = cfg["eval"].get("z_min_incl_pelvis_mm")
+    if zp is not None and zp < zr[0]:  # second range that includes the pelvis part of the r1 meshes
+        res["z_range_incl_pelvis"] = (zp, zr[1])
+        res["metric_incl_pelvis"] = Q.compare(sim, gt, (zp, zr[1]))
     # gas volume = cavity volume - viscera volume (closed surfaces)
     pre_visc = pre["abdominal_viscera"]
     res["gas_ml"] = Q.closed_volume_ml(*sim["inner_wall"]) - Q.closed_volume_ml(*sim.get("abdominal_viscera", pre_visc))
@@ -152,6 +156,11 @@ def evaluate(cfg, sim: dict, name: str, start: dict | None = None) -> dict:
 
 def print_table(res):
     print(f"== {res['name']}  (z {res['z_range'][0]:.0f}..{res['z_range'][1]:.0f} mm)")
+    if "metric_incl_pelvis" in res:
+        mp = res["metric_incl_pelvis"]
+        print("  " + "  ".join(f"{s}: median {d['sim_to_gt']['q2']:.1f}, mean {d['sim_to_gt']['mean']:.1f} without pelvis / "
+                               f"{mp[s]['sim_to_gt']['mean']:.1f} with (z from {res['z_range_incl_pelvis'][0]:.0f})"
+                               for s, d in res["metric"].items()))
     for s, d in res["metric"].items():
         f, r = d["sim_to_gt"], d["gt_to_sim"]
         print(f"  {s:18s} sim->gt {f['mean']:6.1f} ± {f['sd']:5.1f}  Q1-3 {f['q1']:5.1f} {f['q2']:5.1f} {f['q3']:5.1f}  max {f['max']:6.1f} | gt->sim {r['mean']:6.1f} ± {r['sd']:5.1f}")

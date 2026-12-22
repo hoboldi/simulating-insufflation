@@ -106,7 +106,8 @@ def run(mesh: dict, cfg_sim: dict, *, rest: np.ndarray, start: np.ndarray, gravi
     if pressure_pa != 0.0 and len(mesh["pressure_faces"]):
         pn = body.addChild("pressure")
         pn.addObject("TriangleSetTopologyContainer", triangles=mesh["pressure_faces"].tolist())
-        spf = pn.addObject("SurfacePressureForceField", pressure=0.0)
+        spf = pn.addObject("SurfacePressureForceField", pressure=0.0,
+                           useTangentStiffness=bool(cfg_sim.get("pressure_tangent_stiffness", True)))
     Sofa.Simulation.init(root)
 
     ramp = Ramp(ramp_s)

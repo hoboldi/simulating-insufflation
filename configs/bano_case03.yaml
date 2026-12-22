@@ -12,6 +12,9 @@ regions:
   gas_hu: -900             # [A] gas threshold (bowel gas added to the abdominal block)
   work_factor: [2, 2, 3]   # [A] region post-processing grid = CT grid / factor (~1.95 x 1.95 x 2.1 mm)
   diaphragm_mm: 5.0        # [A] target thickness of the diaphragm layer (task: 4 to 6 mm)
+  pelvic_limit_z_mm: -1775.0  # [A] pelvis fix (r2): viscera blocks of BOTH scans end at this axial plane (pre LPS z):
+                            # cranial end of the pubic symphysis (left and right pubic bones meet at x ~ -15), read by
+                            # eye on the pre CT bone only; mapped into the post CT with the registration
   min_wall_mm: 6.0         # [A] viscera blocks are kept at least this far from the skin
   kidneys_in_abdominal_block: true   # [A] task: include them, note as assumption
   prompts_dir: outputs/bano03/prompts   # nnInteractive prompts (JSON, voxel indices of the CT grid). [A] kept out of git (public repo)
@@ -22,6 +25,9 @@ eval:
   reg_spine_halfwidth_mm: 30   # [A] spine = bone within this distance of the body midline (L-R)
   reg_trim: 0.9             # [A] trimmed ICP: keep this share of closest pairs
   end_margin_mm: 20         # [A] exclude surface points this close to a scan end (cut faces)
+  z_min_incl_pelvis_mm: -1812.0  # second evaluation range "with pelvis": caudal end of the r1 abdominal block (the
+                            # meshes of 2026-12-22 still contain the rectum down to here). Main range starts at the
+                            # caudal end of the current (r2, limited) block.
 
 # ---------------------------------------------------------------- stage 3: meshes
 mesh:
