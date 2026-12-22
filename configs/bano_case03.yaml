@@ -30,8 +30,12 @@ eval:
 contact:
   tie_margin_mm: 10.0       # [A] viscera stay attached to the back wall within this distance of the kidneys
   gap_mm: 1.0               # [A] initial gap: free viscera surface moved inward by this much
-  alarm_mm: 3.0             # [A] LocalMinDistance alarmDistance
+  alarm_mm: 2.0             # [A] LocalMinDistance alarmDistance (3 mm with line models: too many pairs without filter)
   contact_mm: 0.5           # [A] LocalMinDistance contactDistance
+  lmd_filter: false         # [A] LocalMinDistance cone filter off: on, it dropped contacts at the diaphragm corner
+                            # (synthetic: 17 nodes 1-4.4 mm inside the wall); see docs stage 6, C2 attempts 9-12
+  transient_inverted: 20    # [A] contact runs do not abort on up to 20 inverted tets during the run; the pass
+                            # criteria (0 inverted, at rest, < 1 mm inside) are checked on the final state
   mu: 0.0                   # [A] frictionless (Bano gives no friction)
   max_penetration_mm: 1.0   # task: pass if the viscera are less than 1 mm inside the wall
   correction: uncoupled     # [A] UncoupledConstraintCorrection (compliance from the ODE integration factors):
@@ -41,8 +45,8 @@ contact:
                             # the insufflation step on. With contact in the inverse step the synthetic torso failed
                             # (viscera slide to the front wall, 4-5 mm penetration at the diaphragm corner, 1 inverted tet)
   models:                   # collision models per side (SOFA <Name>CollisionModel)
-    wall: [Triangle, Line, Point]
-    viscera: [Triangle, Line, Point]
+    wall: [Triangle, Point]     # [A] no line models: without the cone filter they give ~5x more pairs
+    viscera: [Triangle, Point]
 
 # ---------------------------------------------------------------- stage 3: meshes
 mesh:

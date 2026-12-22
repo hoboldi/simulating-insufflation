@@ -10,7 +10,7 @@ coarse resolution, see the stage 3 notes). Then:
    duplicated for the viscera side, except the "tied" nodes (the area around the kidneys, assumption: the
    retroperitoneal organs are attached to the back wall). Rim nodes between tied and free faces stay shared.
    relabel_spikes: tets that poke into the other body (3-4 faces on the interface) or form a fold of the
-   viscera surface (two interface faces at one node facing opposite ways, at most 2 viscera tets at that node)
+   viscera surface (two interface faces at one node more than 90 deg apart, at most 3 viscera tets at that node)
    take the label of the other side. Found in the synthetic torso where wall, diaphragm and thorax meet: a single
    viscera tet in that corner, its vertex normal is meaningless and the gap move put the node inside the wall.
 3. inward_gap: free viscera surface nodes move inward by gap_mm (along the vertex normal), so the bodies start
@@ -90,7 +90,7 @@ def relabel_islands(tets, lab, max_iter: int = 20):
     return lab, changed_total
 
 
-def relabel_spikes(pts, tets, lab, fold_dot: float = -0.3, max_iter: int = 20):
+def relabel_spikes(pts, tets, lab, fold_dot: float = 0.0, max_fold_tets: int = 3, max_iter: int = 20):
     """Relabel tets that poke into the other body and thin folds of the viscera surface (see module docstring).
     Returns lab, number of changed tets."""
     lab = lab.copy()
@@ -126,7 +126,7 @@ def relabel_spikes(pts, tets, lab, fold_dot: float = -0.3, max_iter: int = 20):
                     if not vt_of_node:
                         vt_of_node = _tets_of_nodes(tets[visc], visc)
                     vt = vt_of_node.get(int(nd), [])
-                    if len(vt) <= 2:
+                    if len(vt) <= max_fold_tets:
                         move.update(vt)
         if not move:
             break

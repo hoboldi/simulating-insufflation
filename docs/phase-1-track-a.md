@@ -196,8 +196,8 @@ Plan and status (update after each step):
 |---|---|---|---|
 | C0 | case coordinates out of the public config (`docs/local/bano_case03.local.yaml`, merged by `load_config`) | | done |
 | C1 | mesh with separate bodies (`bano_mesh.py --variant contact`): conforming CGAL mesh of the r2 regions; pieces of a body joined only by an edge/node relabelled (`contact_mesh.relabel_islands`); all abdominal-viscera interface nodes split except the area around the kidneys (`crack_contact`); spikes relabelled (`relabel_spikes`, see attempt 6); free viscera surface moved 1 mm inward (`inward_gap`), no node inside the wall | volumes within 2 % (the 1 mm gap costs ~3 % of the viscera volume), no inverted tets, no hanging tets | done: synthetic and real (`contact_coarse_smooth2`) |
-| C2 | SOFA contact on the synthetic torso (`bano_sim.py --contact`): FreeMotionAnimationLoop, BlockGaussSeidelConstraintSolver, LocalMinDistance (alarm 3 mm, contact 0.5 mm), FrictionContactConstraint mu=0, triangle/line/point models on both sides, UncoupledConstraintCorrection with compliance 1/m per node | viscera < 1 mm inside the wall, nothing inverted, at rest | running |
-| C3 | real pig: same, gravity (inverse + forward) and 12 mmHg on the free inner wall | same checks | open |
+| C2 | SOFA contact on the synthetic torso (`bano_sim.py --contact`): FreeMotionAnimationLoop, BlockGaussSeidelConstraintSolver, LocalMinDistance (alarm 3 mm, contact 0.5 mm), FrictionContactConstraint mu=0, triangle/line/point models on both sides, UncoupledConstraintCorrection with compliance 1/m per node | viscera < 1 mm inside the wall, nothing inverted, at rest | done (attempt 13, `synth_contact_p15`): LocalMinDistance without cone filter, triangle + point models, alarm 2 mm; pressure only, synthetic wall E x3 |
+| C3 | real pig: same, gravity (inverse + forward) and 12 mmHg on the free inner wall | same checks | running: `sbatch slurm/bano_contact_chain.sbatch` (C3 + C4 in one job), see below |
 | C4 | evaluation, variant A with contact, viewer | | open |
 
 Kidneys for the attachment: nnInteractive, prompts `outputs/bano03/prompts/pre_kidneys.json` (one coronal box and one
@@ -255,8 +255,21 @@ C2 attempts on the synthetic torso (2026-12-22):
    triangles there are in the collision models.
 10. `MinProximityIntersection` with surface normals (pushes back along the triangle normal): 20-30k contacts, 18-22 s
     per step, stopped (too slow for this session).
-11. now: `synth_contact_p12`: LocalMinDistance without its cone filter (`filterIntersection` is on by default and
-    can drop contacts at sharp corners), local; job 98017 `synth_contact_p13`: contact distance 1.5 mm, alarm 4 mm.
+11. LocalMinDistance without its cone filter (`filterIntersection` is on by default and drops contacts whose
+    direction is outside a cone built from the neighbouring normals, i.e. at sharp corners): with triangle, line
+    and point models 27k contacts and > 1 min per step (`synth_contact_p12`, stopped); a larger contact distance
+    of 1.5 mm (job 98017, filter on) was as slow (cancelled). With **triangle and point models only, alarm 2 mm,
+    no filter** (`synth_contact_p14`): 4.8k contacts at the start, ~3 s per step; at rest (max speed 0.08 mm/s),
+    0 inverted at the end (2 transient), **1 node** > 1 mm inside (4.35 mm; was 17 with the filter). That node sits
+    on another fold of the viscera surface (2 viscera tets, face normals up to 111 deg apart after the gap move).
+12. Fold rule widened (normals > 90 deg apart, at most 3 viscera tets at the node): synthetic 89 tets relabelled,
+    real pig 461 (meshes rebuilt; previous ones kept as `*_v2`). Real mesh: viscera volume -3.2 %, 20 split skin
+    nodes, 0 hanging tets, no node inside the wall.
+13. **`synth_contact_p15` = p14 settings on the new mesh: PASSED** (12 mmHg, pressure only, synthetic wall E x3):
+    max 0.96 mm inside the wall (0 nodes > 1 mm), 0 inverted tets (also none transient), at rest (max speed
+    0.085 mm/s), cavity 18.4 -> 23.7 L, front lift 46 mm. These settings are now the config defaults
+    (`contact.lmd_filter: false`, models triangle + point, alarm 2 mm, `transient_inverted: 20`).
+    Limits of this test: no gravity (see 3) and a stiffer synthetic wall (see 8-9); 0.96 mm is close to the limit.
 
 Contact solver notes: `GenericConstraintSolver` no longer exists in SOFA 26.06 (use `BlockGaussSeidelConstraintSolver`).
 `LinearSolverConstraintCorrection` with SparseLDL did not finish one step in 150 s (thousands of contacts: each needs

@@ -150,6 +150,7 @@ def main():
     ap.add_argument("--contact-dist", type=float, default=None, help="override contact.contact_mm")
     ap.add_argument("--contact-intersection", default=None, choices=["localmin", "minproximity"])
     ap.add_argument("--no-lmd-filter", action="store_true", help="LocalMinDistance without its cone filter")
+    ap.add_argument("--contact-models", default=None, help="collision models on both sides, e.g. Triangle,Point")
     ap.add_argument("--transient-inverted", type=int, default=None,
                     help="do not abort on up to this many inverted tets during the run (checked again at the end)")
     ap.add_argument("--pressure-on-viscera", action="store_true",
@@ -211,8 +212,13 @@ def main():
                            "alarm_mm": cc["alarm_mm"], "contact_mm": cc["contact_mm"], "mu": cc["mu"]}
         sc["checks"]["max_penetration_mm"] = cc["max_penetration_mm"]
         mesh["contact"]["intersection"] = a.contact_intersection or cc.get("intersection", "localmin")
+        if a.transient_inverted is None and cc.get("transient_inverted") is not None:
+            sc["max_transient_inverted"] = int(cc["transient_inverted"])
         mesh["contact"]["lmd_filter"] = not a.no_lmd_filter and bool(cc.get("lmd_filter", True))
         mesh["contact"]["correction"] = a.contact_correction or cc.get("correction", "linear")
+        if a.contact_models:
+            mods = a.contact_models.split(",")
+            cc["models"] = {"wall": mods, "viscera": mods}
         if cc.get("models"):
             mesh["contact"]["models"] = {"coll_wall": tuple(cc["models"]["wall"]), "coll_visc": tuple(cc["models"]["viscera"])}
         log(f"contact: {int(okw.sum())} wall / {int(oka.sum())} viscera collision triangles "
