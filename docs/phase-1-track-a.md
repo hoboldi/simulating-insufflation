@@ -290,7 +290,7 @@ C3 on the real pig (2026-12-22):
    mesh and the filter on). Log `outputs/bano03/logs/contact-98021.out`.
 
 **How to resume stage 6 (state 2026-12-22 23:05):** check job 98021. If `outputs/bano03/sim/full_contact_g/checks.json`
-passes (0 inverted, at rest, < 1 mm inside): make the table with the scratch script logic (do nothing / Bano tied /
+passes (0 inverted, at rest, < 1 mm inside): make the table with `scripts/bano_table_contact.py` (sofa env; do nothing / Bano tied /
 A tied / `full_contact_g` / `full_contact_g_pvisc`, metrics from `outputs/bano03/eval/result_*.json`, inside-wall
 depth with `contact_mesh.points_in_tets`), put it into the local report, restart the viewer
 (`.venv/bin/python -m insufflation.bano_viewer --port 8082`; the chain already packed the runs). If it fails in
