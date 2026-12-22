@@ -1,0 +1,66 @@
+# Reproduction of Bano et al. 2012 on one pig (Phase 1, track A). All parameters of the chain live here.
+# Paths are relative to the repo root. Everything written goes to `out_dir` (gitignored).
+# Sources: [Bano] = Bano et al. 2012 (docs/context/bano-2012.md); [A] = own assumption; [Max] = agreed 17 Dec.
+
+case: 210914_animal_trial_03
+out_dir: outputs/bano03
+
+# ---------------------------------------------------------------- stage 1: regions
+regions:
+  body_hu: -500            # [A] tissue threshold for the body mask (as rough_regions.py)
+  bone_hu: 200             # [A] bone threshold (registration, wall checks)
+  gas_hu: -900             # [A] gas threshold (bowel gas added to the abdominal block)
+  work_factor: [2, 2, 3]   # [A] region post-processing grid = CT grid / factor (~1.95 x 1.95 x 2.1 mm)
+  diaphragm_mm: 5.0        # [A] target thickness of the diaphragm layer (task: 4 to 6 mm)
+  min_wall_mm: 6.0         # [A] viscera blocks are kept at least this far from the skin
+  kidneys_in_abdominal_block: true   # [A] task: include them, note as assumption
+  prompts_dir: outputs/bano03/prompts   # nnInteractive prompts (JSON, voxel indices of the CT grid). [A] kept out of git (public repo)
+
+# ---------------------------------------------------------------- stage 2: quick evaluation
+eval:
+  reg_bone_hu: 200          # [A]
+  reg_spine_halfwidth_mm: 30   # [A] spine = bone within this distance of the body midline (L-R)
+  reg_trim: 0.9             # [A] trimmed ICP: keep this share of closest pairs
+  end_margin_mm: 20         # [A] exclude surface points this close to a scan end (cut faces)
+
+# ---------------------------------------------------------------- stage 3: meshes
+mesh:
+  coarse:
+    voxel_mm: 4.0           # [A] resampled label grid
+    max_cell_circumradius: 14.0
+    max_facet_distance: 1.2
+    max_radius_surface_delaunay_ball: 8.0
+  fine:
+    voxel_mm: 3.0
+    max_cell_circumradius: 8.0
+    max_facet_distance: 0.8
+    max_radius_surface_delaunay_ball: 5.0
+  gap_mm: 3.0               # [A] gap between viscera and wall (task: 2 to 3 mm); = one voxel of the mesh grid
+  collision_vertices: 1000  # [A] coarse collision surface per body
+
+# ---------------------------------------------------------------- stage 4: simulation (SOFA)
+# Units: mm, g, s  ->  stress in Pa.
+sim:
+  pressure_mmhg: 12.0       # [Bano]
+  gravity: 9810.0           # mm/s^2
+  density: 1.0e-3           # g/mm^3 [A] (water)
+  materials:                # E in Pa
+    wall:              {E: 24000.0,  nu: 0.49}   # [Bano]
+    abdominal_viscera: {E: 15000.0,  nu: 0.45}   # E [Bano], nu [A]
+    thoracic_viscera:  {E: 7000.0,   nu: 0.45}   # E [Bano], nu [A]
+    diaphragm:         {E: 240000.0, nu: 0.45}   # E [Bano] (10 x wall), nu [A]
+  fixed_strip_mm: 15.0      # [A] back skin within this distance of the table-side extreme is fixed (whole length)
+  dt: 0.02                  # [A]
+  rayleigh_mass: 2.0        # [A] damping, quasi-static
+  rayleigh_stiffness: 0.05  # [A]
+  ramp_s: 1.0               # [A] load ramp duration (pressure / gravity)
+  settle_s: 1.5             # [A] extra time at full load
+  cg_iterations: 200
+  cg_tolerance: 1.0e-8
+  gravity_fixed_point_iters: 2   # [A] refinement of the gravity-free rest shape
+  coupling: springs         # contact | springs  ([A] springs = fallback, organs tied to the wall, see docs)
+  spring_stiffness: 50.0    # [A] g/s^2 per spring (fallback ties)
+  checks:
+    max_disp_mm: 300.0
+    max_volume_change: 0.05
+    max_final_speed_mm_s: 5.0

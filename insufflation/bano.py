@@ -1,0 +1,102 @@
+"""Shared helpers for the Bano 2012 reproduction (Phase 1, track A): config, output paths, cached volumes.
+
+Every stage reads `configs/bano_case03.yaml` and exchanges data through files in `out_dir`
+(npz / npy / json), so the separate environments (uv, nnInteractive, SOFA, CGAL) do not need
+to import each other. Only numpy and pyyaml are required here.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_CONFIG = REPO_ROOT / "configs" / "bano_case03.yaml"
+
+# Region labels used everywhere in track A
+BACKGROUND, WALL, DIAPHRAGM, ABDO, THORAX = 0, 1, 2, 3, 4
+REGION_NAMES = {WALL: "wall", DIAPHRAGM: "diaphragm", ABDO: "abdominal_viscera", THORAX: "thoracic_viscera"}
+REGION_COLORS = {  # RGB
+    WALL: (90, 200, 120),
+    DIAPHRAGM: (240, 200, 40),
+    ABDO: (230, 85, 60),
+    THORAX: (70, 160, 230),
+}
+
+
+def load_config(path: str | Path | None = None) -> dict:
+    cfg = yaml.safe_load(Path(path or DEFAULT_CONFIG).read_text())
+    cfg["_path"] = str(path or DEFAULT_CONFIG)
+    return cfg
+
+
+def out_dir(cfg: dict) -> Path:
+    p = REPO_ROOT / cfg["out_dir"]
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def sub(cfg: dict, *parts: str) -> Path:
+    p = out_dir(cfg).joinpath(*parts)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+class Grid:
+    """Axis-aligned voxel grid: index [i, j, k] -> LPS mm = origin + index * spacing."""
+
+    def __init__(self, shape, spacing, origin):
+        self.shape = tuple(int(x) for x in shape)
+        self.spacing = np.asarray(spacing, float)
+        self.origin = np.asarray(origin, float)
+
+    def to_lps(self, ijk):
+        return np.asarray(ijk, float) * self.spacing + self.origin
+
+    def to_index(self, p):
+        return (np.asarray(p, float) - self.origin) / self.spacing
+
+    def downsampled(self, factor) -> "Grid":
+        f = np.asarray(factor)
+        shape = [len(range(0, n, int(ff))) for n, ff in zip(self.shape, f)]
+        return Grid(shape, self.spacing * f, self.origin)
+
+    def as_dict(self):
+        return {"shape": list(self.shape), "spacing": self.spacing.tolist(), "origin": self.origin.tolist()}
+
+    @classmethod
+    def from_dict(cls, d):
+        return cls(d["shape"], d["spacing"], d["origin"])
+
+
+def save_json(path: Path, obj) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(obj, indent=1, default=_json_default))
+
+
+def _json_default(o):
+    if isinstance(o, np.ndarray):
+        return o.tolist()
+    if isinstance(o, (np.floating, np.integer)):
+        return o.item()
+    if isinstance(o, Path):
+        return str(o)
+    raise TypeError(type(o))
+
+
+def load_ct_cache(cfg: dict, phase: str, mmap: bool = True) -> tuple[np.ndarray, Grid]:
+    """Cached CT (int16 HU, [i,j,k] = L,P,S) written by scripts/bano_prepare.py."""
+    d = out_dir(cfg) / "cache"
+    grid = Grid.from_dict(json.loads((d / f"ct_{phase}.json").read_text()))
+    return np.load(d / f"ct_{phase}.npy", mmap_mode="r" if mmap else None), grid
+
+
+def load_work(cfg: dict, phase: str) -> dict:
+    """Downsampled work-grid volumes of one phase (ct, body, labels ...), see bano_prepare.py."""
+    z = np.load(out_dir(cfg) / "cache" / f"work_{phase}.npz")
+    out = {k: z[k] for k in z.files}
+    out["grid"] = Grid(out.pop("shape"), out.pop("spacing"), out.pop("origin"))
+    return out
