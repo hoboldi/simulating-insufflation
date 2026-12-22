@@ -19,7 +19,7 @@ from scipy import ndimage
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from insufflation import quick_eval as Q  # noqa: E402
 from insufflation import regions as R  # noqa: E402
-from insufflation.bano import ABDO, THORAX, Grid, load_config, load_work, out_dir, save_json, sub  # noqa: E402
+from insufflation.bano import ABDO, THORAX, Grid, largest_face_component, load_config, load_work, out_dir, save_json, sub  # noqa: E402
 
 
 def roi(cfg):
@@ -112,7 +112,19 @@ def load_surfaces(path):
     return {k[:-2]: (z[k], z[k[:-2] + "_f"]) for k in z.files if k.endswith("_v")}
 
 
-def evaluate(cfg, sim: dict, name: str) -> dict:
+def main_skin(surf: dict) -> dict:
+    """Tied meshes: drop small crack remnants inside the body from the skin (see bano.largest_face_component)."""
+    if "skin" not in surf:
+        return surf
+    f = largest_face_component(surf["skin"][1])
+    used, f = np.unique(f, return_inverse=True)  # compare() uses all vertices: keep only the used ones
+    return dict(surf, skin=(surf["skin"][0][used], f.reshape(-1, 3)))
+
+
+def evaluate(cfg, sim: dict, name: str, start: dict | None = None) -> dict:
+    """start: the run's own start surfaces (mesh at the CT shape). If given, the simulated front lift is measured
+    against it instead of the pre mask surface (the smoothed meshes have no teats, which sit in the lift bands)."""
+    sim = main_skin(sim)
     gt = load_surfaces(out_dir(cfg) / "eval" / "gt_surfaces.npz")
     pre = load_surfaces(out_dir(cfg) / "eval" / "pre_surfaces.npz")
     zr = roi(cfg)
@@ -126,11 +138,13 @@ def evaluate(cfg, sim: dict, name: str) -> dict:
     ga = Grid(lab["shape"], lab["spacing"], lab["origin"])
     ka = np.nonzero((lab["labels"] == ABDO).any((0, 1)))[0]
     za = (max(zr[0], ga.to_lps([0, 0, ka.min()])[2]), min(zr[1], ga.to_lps([0, 0, ka.max()])[2]))
-    y_pre = Q.front_lift(pre["skin"][0], mid_x, za)
-    y_gt = Q.front_lift(gt["skin"][0], mid_x, za)
-    y_sim = Q.front_lift(sim["skin"][0], mid_x, za)
+    # dense points on the faces, not vertices: coarse meshes (12 mm edges) leave bins without a front-skin vertex
+    lift = lambda surf: Q.front_lift(Q.dense_points(*surf["skin"]), mid_x, za)  # noqa: E731
+    y_pre, y_gt, y_sim = lift(pre), lift(gt), lift(sim)
+    y_ref = lift(main_skin(start)) if start is not None else y_pre
     res["front_lift_mm"] = {"gt_mean": float(np.nanmean(y_pre - y_gt)), "gt_max": float(np.nanmax(y_pre - y_gt)),
-                            "sim_mean": float(np.nanmean(y_pre - y_sim)), "sim_max": float(np.nanmax(y_pre - y_sim)),
+                            "sim_mean": float(np.nanmean(y_ref - y_sim)), "sim_max": float(np.nanmax(y_ref - y_sim)),
+                            "sim_reference": "run start surface" if start is not None else "pre mask surface",
                             "z_range": za, "profile_pre": y_pre, "profile_gt": y_gt, "profile_sim": y_sim}
     save_json(sub(cfg, "eval", f"result_{name}.json"), res)
     return res
@@ -151,7 +165,8 @@ def cmd_baseline(cfg, a):
 
 
 def cmd_sim(cfg, a):
-    print_table(evaluate(cfg, load_surfaces(a.surfaces), a.name))
+    start = Path(a.surfaces).with_name("surfaces_start.npz")
+    print_table(evaluate(cfg, load_surfaces(a.surfaces), a.name, load_surfaces(start) if start.exists() else None))
 
 
 def main():

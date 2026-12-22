@@ -20,6 +20,7 @@ from contextlib import contextmanager
 
 import numpy as np
 from scipy import ndimage
+from insufflation.bano import largest_face_component
 
 WALL, DIAPHRAGM, ABDO, THORAX = 1, 2, 3, 4
 FACES_OF_TET = np.array([[1, 2, 3], [0, 3, 2], [0, 1, 3], [0, 2, 1]])  # outward for a positively oriented tet
@@ -341,7 +342,7 @@ def surfaces(m: dict, zcut) -> dict:
         crack_set = set(map(tuple, np.sort(np.vstack([cf["free_wall"], cf["free_abdo"]]), 1).tolist()))
         is_crack = np.array([tuple(x) in crack_set for x in np.sort(bf, 1).tolist()])
         skin = skin & ~is_crack
-        out["skin"] = bf[skin]
+        out["skin"] = largest_face_component(bf[skin])  # drops unclassified crack remnants
         out["cut"] = bf[~is_crack & is_cut]
         out["pressure"] = cf["free_wall"]
         out["inner_wall"] = np.vstack([cf["free_wall"], cf["attached_wall"]])

@@ -100,3 +100,28 @@ def load_work(cfg: dict, phase: str) -> dict:
     out = {k: z[k] for k in z.files}
     out["grid"] = Grid(out.pop("shape"), out.pop("spacing"), out.pop("origin"))
     return out
+
+
+def largest_face_component(faces: np.ndarray) -> np.ndarray:
+    """Faces of the largest edge-connected component of a triangle set (scipy imported lazily).
+
+    Used for the skin of the tied mesh: a few crack faces that are not classified as slit faces would otherwise
+    end up in the skin as tiny pieces inside the body (found in the evaluation of case 03)."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    faces = np.asarray(faces)
+    if len(faces) == 0:
+        return faces
+    e = np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), 1)
+    fid = np.tile(np.arange(len(faces)), 3)
+    _, inv = np.unique(e, axis=0, return_inverse=True)
+    inv = inv.ravel()
+    # faces sharing an edge: link every face to the first face that has this edge
+    first = np.full(inv.max() + 1, -1)
+    order = np.argsort(inv, kind="stable")
+    first_idx = np.unique(inv[order], return_index=True)[1]
+    first[inv[order][first_idx]] = fid[order][first_idx]
+    a, b = fid, first[inv]
+    g = coo_matrix((np.ones(len(a)), (a, b)), shape=(len(faces), len(faces)))
+    _, lab = connected_components(g, directed=False)
+    return faces[lab == np.argmax(np.bincount(lab))]

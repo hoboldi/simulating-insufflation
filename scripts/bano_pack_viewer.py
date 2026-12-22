@@ -16,7 +16,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from insufflation import quick_eval as Q  # noqa: E402
-from insufflation.bano import load_config, load_work, out_dir, save_json, sub  # noqa: E402
+from insufflation.bano import largest_face_component, load_config, load_work, out_dir, save_json, sub  # noqa: E402
 
 SURF = ("skin", "inner_wall", "abdominal_viscera", "thoracic_viscera")
 
@@ -57,13 +57,15 @@ def main():
         r = np.load(od / "sim" / run / "result.npz")
         mesh_name = json.loads((od / "sim" / run / "checks.json").read_text())["mesh"]
         m = np.load(od / "mesh" / f"{mesh_name}.npz")
-        nodes = np.unique(np.concatenate([m[f"surf_{s}"].ravel() for s in SURF]))
+        surf = {s: m[f"surf_{s}"] for s in SURF}
+        surf["skin"] = largest_face_component(surf["skin"])  # drop crack remnants inside the body
+        nodes = np.unique(np.concatenate([surf[s].ravel() for s in SURF]))
         remap = -np.ones(len(m["points"]), np.int64)
         remap[nodes] = np.arange(len(nodes))
         out = {"frames": r["frames"][:, nodes].astype(np.float32), "times": r["times"],
                "ct_pos": r["ct"][nodes].astype(np.float32), "rest": r["rest"][nodes].astype(np.float32)}
         for s in SURF:
-            out[f"{s}_f"] = remap[m[f"surf_{s}"]].astype(np.int32)
+            out[f"{s}_f"] = remap[surf[s]].astype(np.int32)
             if s in gt_full:
                 ids = np.unique(out[f"{s}_f"])
                 err = np.full(len(nodes), np.nan, np.float32)
