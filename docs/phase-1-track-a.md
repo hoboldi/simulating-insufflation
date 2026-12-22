@@ -67,7 +67,7 @@ See `scripts/bano_all.sh` (added at the end of the chain).
 | 0 cache | done |
 | 1 regions | done for pre (all checks pass) and post (evaluation masks) |
 | 2 evaluation | done: registration, metric, baseline (`insufflation/quick_eval.py`, `scripts/bano_eval.py`) |
-| 3 meshes | open |
+| 3 meshes | done (tied variant, coarse + fine) |
 | 4 simulation | open |
 | 5 viewer, report | open |
 
@@ -88,3 +88,24 @@ Kept small so track B's evaluation can replace it.
   midline (±20 mm), per z-bin over the abdominal block, pre minus result.
 - `baseline` evaluates the unchanged pre surfaces ("do nothing"); `sim` evaluates a simulated `surfaces.npz`
   (keys `<name>_v`, `<name>_f` for skin, inner_wall, abdominal_viscera, pre LPS mm).
+
+## Stage 3: meshes (`insufflation/meshing.py`, `scripts/bano_mesh.py`, conda env `mesh`)
+
+- The region labels are cropped (30 mm below the caudal end of the abdominal block up to the top of the scan; legs
+  cut off), resampled to an isotropic grid (4 mm coarse, 3 mm fine; nearest neighbour, the diaphragm is kept where
+  its interpolated share is ≥ 0.3), and a wall of at least 2 voxels (26-connected) is enforced next to the outside.
+- `pygalmesh.generate_from_array` meshes all labels at once (CGAL output goes to `outputs/bano03/logs/cgal_*.log`).
+  Tet labels are taken from the label volume at the tet centroid (pygalmesh renumbers labels). Negative tets are
+  fixed by swapping two vertices.
+- **Variant "tied" (used now, fallback, not Bano):** one conforming mesh. The viscera are cut free from the wall
+  by **duplicating the nodes** on the free part of the abdominal-viscera/wall interface (zero-thickness slit):
+  free = interface faces anterior of the block's centroid in that axial slice, or within 10 mm of the diaphragm.
+  The posterior part stays attached; rim nodes stay shared. The thoracic viscera stay attached to wall and
+  diaphragm. A one-voxel slit in voxel space was tried first and failed on the coarse mesh: CGAL closed the thin
+  gap in many places, so the slit broke into ~25 pockets.
+- Variant "separate" (Bano, needs contact): code path exists (one-voxel gap around each viscera block), not used yet.
+- Surfaces saved with the mesh: skin (without the cut faces at the crop planes), cut, pressure (= wall side of the
+  slit), inner wall (wall side of slit + attached interface), abdominal viscera, thoracic viscera.
+- Checks (`<name>.json`): node/tet counts, volume per region vs the resampled mask (2 % limit), degenerate tets,
+  vertices shared between boundary components, element quality.
+- `--synthetic`: ellipsoid torso (wall 14 mm, diaphragm 8 mm) through the same code, as a regression test.

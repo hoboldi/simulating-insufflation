@@ -1,0 +1,213 @@
+"""Stage 4 driver (conda env `sofa`, activated): Bano insufflation simulation in SOFA.
+
+    source ~/miniforge3/etc/profile.d/conda.sh && conda activate sofa
+    python scripts/bano_sim.py --mesh synthetic_tied_coarse --steps pressure          # regression test
+    python scripts/bano_sim.py --mesh tied_coarse --steps pressure                    # real wall, pressure only
+    python scripts/bano_sim.py --mesh tied_coarse --steps gravity                     # inverse gravity only
+    python scripts/bano_sim.py --mesh tied_coarse --steps full --name full_coarse     # gravity comp. + 12 mmHg
+Options for the sensitivity study: --pressure-mmhg, --E-viscera, --nu-wall, --no-gravity.
+
+Writes <out_dir>/sim/<name>/: result.npz (rest, start, final, frames, times), checks.json, log.txt,
+surfaces_final.npz and surfaces_start.npz (evaluation format: <surface>_v / <surface>_f, pre LPS mm).
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from insufflation.bano import load_config, out_dir, save_json, sub  # noqa: E402
+from insufflation.sim import sofa_scene as S  # noqa: E402
+
+
+def wall_only(m):
+    """Keep wall + diaphragm tets; pressure on the whole wall side of the abdominal cavity (free + attached)."""
+    keep = m["tet_label"] <= 2
+    used = np.unique(m["tets"][keep])
+    remap = -np.ones(len(m["points"]), np.int64)
+    remap[used] = np.arange(len(used))
+    out = {"points": m["points"][used], "tets": remap[m["tets"][keep]], "tet_label": m["tet_label"][keep],
+           "zcut": m["zcut"]}
+    cav = np.vstack([m["crack_free_wall"], m["crack_attached_wall"]])
+    out["crack_free_wall"] = remap[cav]
+    out["crack_free_abdo"] = np.zeros((0, 3), np.int64)
+    out["surf_skin"] = remap[m["surf_skin"]]
+    out["surf_inner_wall"] = remap[m["surf_inner_wall"]]
+    for k in ("surf_abdominal_viscera", "surf_thoracic_viscera"):
+        out[k] = np.zeros((0, 3), np.int64)
+    return out
+
+
+def load_mesh(cfg, name, only_wall=False):
+    z = np.load(out_dir(cfg) / "mesh" / f"{name}.npz")
+    m = {k: z[k] for k in z.files}
+    if only_wall:
+        m = wall_only(m)
+    sc = cfg["sim"]
+    gdir = np.asarray(sc["gravity_dir"], float)
+    pf = m["crack_free_wall"].copy()
+    if sc.get("flip_pressure_faces"):
+        pf = pf[:, ::-1]
+    mesh = {"points": m["points"], "tets": m["tets"], "tet_label": m["tet_label"], "pressure_faces": pf,
+            "free_wall": m["crack_free_wall"], "free_abdo": m["crack_free_abdo"],
+            "fixed": S.fixed_strip(m["points"], m["surf_skin"], gdir, sc["fixed_strip_mm"]), "raw": m}
+    return mesh
+
+
+def closed_mesh(mesh):
+    """Same nodes, but the slit is closed: duplicated viscera nodes are mapped back to the wall nodes and fixed
+    (they belong to no tet then). Used for the gravity steps (pre-op state: viscera touch the wall)."""
+    fa, fw = mesh["free_abdo"], mesh["free_wall"][:, ::-1]
+    dup2orig = np.arange(len(mesh["points"]))
+    dup2orig[fa.ravel()] = fw.ravel()
+    dups = np.unique(fa[fa != fw])
+    m = dict(mesh)
+    m["tets"] = dup2orig[mesh["tets"]]
+    m["fixed"] = np.unique(np.concatenate([mesh["fixed"], dups]))
+    m["pressure_faces"] = np.zeros((0, 3), np.int64)
+    m["free_wall"] = np.zeros((0, 3), np.int64)
+    m["free_abdo"] = np.zeros((0, 3), np.int64)
+    m["dup2orig"] = dup2orig
+    return m
+
+
+def surfaces_npz(path, mesh, x):
+    r = mesh["raw"]
+    out = {}
+    for nm in ("skin", "inner_wall", "abdominal_viscera", "thoracic_viscera"):
+        f = r[f"surf_{nm}"]
+        if len(f) == 0:
+            continue
+        u, inv = np.unique(f, return_inverse=True)
+        out[f"{nm}_v"] = x[u]
+        out[f"{nm}_f"] = inv.reshape(-1, 3)
+    np.savez_compressed(path, **out)
+
+
+def cavity_volume_ml(mesh, x):
+    return abs(S.surface_volume(x, mesh["raw"]["surf_inner_wall"])) / 1000
+
+
+def front_y(mesh, x):
+    """Most anterior skin point (min y) in the middle third of the model (z)."""
+    sk = np.unique(mesh["raw"]["surf_skin"])
+    p = x[sk]
+    z0, z1 = np.percentile(p[:, 2], [33, 66])
+    s = (p[:, 2] > z0) & (p[:, 2] < z1)
+    return float(p[s, 1].min())
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", default=None)
+    ap.add_argument("--mesh", default="tied_coarse")
+    ap.add_argument("--steps", default="full", choices=["pressure", "gravity", "full"])
+    ap.add_argument("--name", default=None)
+    ap.add_argument("--pressure-mmhg", type=float, default=None)
+    ap.add_argument("--E-viscera", type=float, default=None)
+    ap.add_argument("--nu-wall", type=float, default=None)
+    ap.add_argument("--no-gravity", action="store_true")
+    ap.add_argument("--duration", type=float, default=None)
+    ap.add_argument("--ramp", type=float, default=None)
+    ap.add_argument("--wall-only", action="store_true")
+    ap.add_argument("--solver", default=None, choices=["cg", "ldl"])
+    a = ap.parse_args()
+    cfg = load_config(a.config)
+    sc = copy.deepcopy(cfg["sim"])
+    if a.E_viscera is not None:
+        sc["materials"]["abdominal_viscera"]["E"] = a.E_viscera
+    if a.nu_wall is not None:
+        sc["materials"]["wall"]["nu"] = a.nu_wall
+    p_mmhg = sc["pressure_mmhg"] if a.pressure_mmhg is None else a.pressure_mmhg
+    name = a.name or f"{a.mesh}_{a.steps}"
+    d = out_dir(cfg) / "sim" / name
+    d.mkdir(parents=True, exist_ok=True)
+    logf = open(d / "log.txt", "w")
+
+    def log(msg):
+        print(msg, flush=True)
+        logf.write(msg + "\n")
+        logf.flush()
+
+    if a.ramp is not None:
+        sc["ramp_s"] = a.ramp
+    if a.solver:
+        sc["linear_solver"] = a.solver
+    mesh = load_mesh(cfg, a.mesh, a.wall_only)
+    x_ct = mesh["points"]
+    g = np.asarray(sc["gravity_dir"], float) * sc["gravity"]
+    log(f"mesh {a.mesh}: {len(x_ct)} nodes, {len(mesh['tets'])} tets, fixed {len(mesh['fixed'])}, "
+        f"pressure faces {len(mesh['pressure_faces'])}; materials {sc['materials']}; p={p_mmhg} mmHg; g={g}")
+    summary = {"name": name, "mesh": a.mesh, "wall_only": a.wall_only, "ramp_s": sc["ramp_s"],
+               "linear_solver": sc.get("linear_solver", "cg"), "steps": a.steps, "pressure_mmhg": p_mmhg, "materials": sc["materials"],
+               "gravity": None if a.no_gravity else g.tolist(), "fixed_nodes": int(len(mesh["fixed"])), "runs": {}}
+    dur = a.duration or (sc["ramp_s"] + sc["settle_s"])
+    rest, start = x_ct.copy(), x_ct.copy()
+    use_g = a.steps in ("gravity", "full") and not a.no_gravity
+
+    if use_g:
+        # Bano: inverse gravity -> gravity-free rest shape; then refine by fixed-point iterations.
+        # Own choice: the slit is closed during these steps (no contact in the tied model).
+        mc = closed_mesh(mesh) if len(mesh["free_abdo"]) else mesh
+        r = S.run(mc, sc, rest=x_ct, start=x_ct, gravity_vec=-g, gravity_ramp=True, pressure_pa=0.0,
+                  duration_s=dur, ramp_s=sc["ramp_s"], label="inverse gravity", log=log)
+        summary["runs"]["inverse_gravity"] = {k: r[k] for k in ("status", "seconds", "checks")}
+        if r["status"] != "ok":
+            log(f"STOP: inverse gravity failed: {r['checks']['flags']}")
+            save_json(d / "checks.json", summary)
+            return
+        rest = r["final"]
+        if "dup2orig" in mc:
+            rest = rest[mc["dup2orig"]]
+        hist = []
+        for it in range(sc["gravity_fixed_point_iters"] + 1):
+            rg = S.run(mc, sc, rest=rest, start=x_ct, gravity_vec=g, gravity_ramp=False, pressure_pa=0.0,
+                       duration_s=dur, ramp_s=sc["ramp_s"], label=f"gravity check it{it}", log=log)
+            xg_full = rg["final"][mc["dup2orig"]] if "dup2orig" in mc else rg["final"]
+            err = np.linalg.norm(xg_full - x_ct, axis=1)
+            hist.append({"iteration": it, "status": rg["status"], "mean_mm": float(err.mean()),
+                         "p95_mm": float(np.percentile(err, 95)), "max_mm": float(err.max()), "checks": rg["checks"]})
+            log(f"gravity check it{it}: status {rg['status']}; distance to CT mean {err.mean():.2f} p95 {np.percentile(err, 95):.2f} max {err.max():.2f} mm")
+            x_g = rg["final"]
+            if "dup2orig" in mc:
+                x_g = x_g[mc["dup2orig"]]
+            if rg["status"] != "ok":
+                break
+            if it < sc["gravity_fixed_point_iters"]:
+                rest = rest - (x_g - x_ct)
+        summary["runs"]["gravity_fixed_point"] = hist
+        start = x_g
+        np.save(d / "rest.npy", rest)
+    if a.steps == "gravity":
+        save_json(d / "checks.json", summary)
+        np.savez_compressed(d / "result.npz", rest=rest, start=start, final=start, frames=start[None].astype(np.float32),
+                            times=np.zeros(1), ct=x_ct)
+        surfaces_npz(d / "surfaces_final.npz", mesh, start)
+        return
+
+    p_pa = p_mmhg * S.MMHG_TO_PA
+    r = S.run(mesh, sc, rest=rest, start=start, gravity_vec=(g if use_g else 0 * g), gravity_ramp=False,
+              pressure_pa=p_pa, duration_s=dur, ramp_s=sc["ramp_s"], label="insufflation", log=log)
+    summary["runs"]["insufflation"] = {k: r[k] for k in ("status", "seconds", "checks")}
+    v0, v1 = cavity_volume_ml(mesh, start), cavity_volume_ml(mesh, r["final"])
+    summary["cavity_ml"] = {"start": v0, "final": v1}
+    summary["front_y_mm"] = {"start": front_y(mesh, start), "final": front_y(mesh, r["final"])}
+    summary["front_lift_mm"] = summary["front_y_mm"]["start"] - summary["front_y_mm"]["final"]
+    log(f"cavity {v0:.0f} -> {v1:.0f} mL; front lift {summary['front_lift_mm']:.1f} mm; checks {r['checks']}")
+    np.savez_compressed(d / "result.npz", rest=rest, start=start, final=r["final"], frames=r["frames"],
+                        times=r["times"], ct=x_ct)
+    surfaces_npz(d / "surfaces_final.npz", mesh, r["final"])
+    surfaces_npz(d / "surfaces_start.npz", mesh, start)
+    summary["ok"] = not r["checks"]["flags"]
+    save_json(d / "checks.json", summary)
+    log("RESULT " + ("OK" if summary["ok"] else f"FAILED CHECKS {r['checks']['flags']}"))
+
+
+if __name__ == "__main__":
+    main()
