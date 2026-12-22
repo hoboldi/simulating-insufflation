@@ -2,10 +2,10 @@
 # Repeat the whole Bano chain for case 03 from the saved prompts (outputs/bano03/prompts/*.json).
 # Run from the repo root on a compute node (not vulcan). nnInteractive needs a GPU: either run this script inside a
 # GPU job, or start the server first (sbatch slurm/bano_nnint.sbatch serve --hours 1) and pass --server.
-#   bash scripts/bano_all.sh [--server] [--skip-seg] [--mesh tied_coarse]
+#   bash scripts/bano_all.sh [--server] [--skip-seg] [--mesh tied_coarse_smooth2] [--name full_smooth2]
 set -euo pipefail
-SERVER=0; SKIPSEG=0; MESH=tied_coarse
-while [ $# -gt 0 ]; do case "$1" in --server) SERVER=1;; --skip-seg) SKIPSEG=1;; --mesh) MESH=$2; shift;; esac; shift; done
+SERVER=0; SKIPSEG=0; MESH=tied_coarse_smooth2; NAME=full_smooth2
+while [ $# -gt 0 ]; do case "$1" in --server) SERVER=1;; --skip-seg) SKIPSEG=1;; --mesh) MESH=$2; shift;; --name) NAME=$2; shift;; esac; shift; done
 PY=.venv/bin/python
 source ~/miniforge3/etc/profile.d/conda.sh
 
@@ -30,9 +30,10 @@ conda deactivate
 echo "== stage 4: simulation"
 conda activate sofa
 python scripts/bano_sim.py --mesh synthetic_tied_coarse --steps pressure --name synth_pressure
-python scripts/bano_sim.py --mesh $MESH --steps full --name full_${MESH#tied_}
+python scripts/bano_sim.py --mesh $MESH --steps full --name $NAME --fp-iters 1
 conda deactivate
 echo "== stage 5: evaluation of the run, viewer files"
-$PY scripts/bano_eval.py sim --surfaces outputs/bano03/sim/full_${MESH#tied_}/surfaces_final.npz --name full_${MESH#tied_}
-$PY scripts/bano_pack_viewer.py --runs full_${MESH#tied_}
+$PY scripts/bano_eval.py sim --surfaces outputs/bano03/sim/$NAME/surfaces_final.npz --name $NAME
+$PY scripts/bano_figures.py --run $NAME
+$PY scripts/bano_pack_viewer.py --runs $NAME
 echo "done. Viewer: $PY -m insufflation.bano_viewer --port 8082"

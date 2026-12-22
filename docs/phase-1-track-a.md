@@ -58,7 +58,18 @@ Loop that was used: write prompts, `request`, `show` (axial/coronal/sagittal PNG
 
 ## How to run (whole chain)
 
-See `scripts/bano_all.sh` (added at the end of the chain).
+On a compute node (never on vulcan), from the repo root:
+
+```bash
+bash scripts/bano_all.sh                 # inside a GPU job (nnInteractive runs in-process)
+bash scripts/bano_all.sh --server        # with a running nnInteractive server (sbatch slurm/bano_nnint.sbatch serve --hours 1)
+bash scripts/bano_all.sh --skip-seg      # reuse the nnInteractive masks in outputs/bano03/
+```
+
+It needs the prompts in `outputs/bano03/prompts/` (not in git). The SOFA run takes ~30–45 min on 4 cores; for that
+part alone use `sbatch slurm/bano_sim.sbatch --mesh tied_coarse_smooth2 --steps full --name full_smooth2 --fp-iters 1`.
+Viewer: `.venv/bin/python -m insufflation.bano_viewer --port 8082` (needs `scripts/bano_pack_viewer.py --runs ...` first;
+refuses ports 8080/8081).
 
 ## Status
 
@@ -67,9 +78,9 @@ See `scripts/bano_all.sh` (added at the end of the chain).
 | 0 cache | done |
 | 1 regions | done for pre (all checks pass) and post (evaluation masks) |
 | 2 evaluation | done: registration, metric, baseline (`insufflation/quick_eval.py`, `scripts/bano_eval.py`) |
-| 3 meshes | done (tied variant, coarse + fine) |
-| 4 simulation | open |
-| 5 viewer, report | open |
+| 3 meshes | done (tied variant; main mesh `coarse_smooth2`) |
+| 4 simulation | done with the tied fallback (no contact); runs and checks in the local report |
+| 5 sensitivity, viewer, report | see the local report |
 
 ## Stage 2: quick evaluation (`insufflation/quick_eval.py`, `scripts/bano_eval.py`)
 
@@ -108,6 +119,14 @@ Kept small so track B's evaluation can replace it.
   slit), inner wall (wall side of slit + attached interface), abdominal viscera, thoracic viscera.
 - Checks (`<name>.json`): node/tet counts, volume per region vs the resampled mask (2 % limit), degenerate tets,
   vertices shared between boundary components, element quality.
+- **Geometry regularisation (levels `*_smooth*`, main mesh `coarse_smooth2`):** small skin appendages are removed by a
+  morphological opening of the body mask (`skin_opening_vox`, removes teats and a ventral appendage), and every label
+  is smoothed (Gaussian σ = `label_sigma_vox` voxels on each one-hot channel, argmax; the diaphragm is kept where its
+  share is ≥ 0.45). Reason: on the raw labels, 1–2 tets inverted at 12 mmHg in every mesh (coarse, wall-refined,
+  fine), always at teats, at the base of the appendage, or at creases of the inner wall surface. With the smoothing
+  the wall-only run passes all checks. Own choice, not in Bano.
+- CGAL is not fully deterministic between runs (a few tets differ): give a new level name instead of regenerating a
+  mesh that a run uses.
 - `--synthetic`: ellipsoid torso (wall 14 mm, diaphragm 8 mm) through the same code, as a regression test.
 
 ## Stage 4: simulation (`insufflation/sim/sofa_scene.py`, `scripts/bano_sim.py`, conda env `sofa`)
@@ -138,7 +157,19 @@ the parent's MechanicalObject). Loads are ramped with a smooth step by a Python 
 - `--wall-only`: only wall + diaphragm tets, pressure on the whole abdominal cavity surface (Bano's wall test).
 - Sensitivity options: `--pressure-mmhg`, `--E-viscera`, `--nu-wall`, `--reuse-gravity <run>` (same mesh and
   materials only), `--dt`, `--settle`, `--fp-iters`.
-- Slurm: `sbatch slurm/bano_sim.sbatch --mesh tied_coarse --steps full --name full_coarse`.
+- Fine meshes (~40k nodes): LDL is too slow, use `--solver cg --cg-iters 600` (checked against LDL on the coarse mesh:
+  same end state in the wall-only test).
+- Slurm: `sbatch slurm/bano_sim.sbatch --mesh tied_coarse_smooth2 --steps full --name full_smooth2 --fp-iters 1`.
+- Outputs per run in `outputs/bano03/sim/<name>/`: `log.txt`, `checks.json`, `rest.npy` (gravity-free shape),
+  `result.npz` (node positions per stage), `surfaces_start.npz` / `surfaces_final.npz` (for `bano_eval.py sim`).
+
+## Stage 5: evaluation, figures, viewer
+
+- `scripts/bano_eval.py sim --surfaces outputs/bano03/sim/<run>/surfaces_final.npz --name <run>` → metrics json.
+- `scripts/bano_figures.py --run <run>` → contours of the result on the registered post CT (PNG in `outputs/`).
+- `scripts/bano_pack_viewer.py --runs <run> ...` → small files in `outputs/bano03/viewer/`, then the viewer
+  (`insufflation/bano_viewer.py`, viser): tab 3D (pre → inflated slider, error colours, ground-truth surfaces),
+  tab CT (pre / registered post with regions), tab Numbers (metric table with Bano's values).
 
 Contact (Bano's separate bodies with collision) is **not** implemented; the tied fallback is used everywhere. See the
 local report for why and what is left.
