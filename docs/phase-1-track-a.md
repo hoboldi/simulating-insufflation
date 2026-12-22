@@ -197,7 +197,7 @@ Plan and status (update after each step):
 | C0 | case coordinates out of the public config (`docs/local/bano_case03.local.yaml`, merged by `load_config`) | | done |
 | C1 | mesh with separate bodies (`bano_mesh.py --variant contact`): conforming CGAL mesh of the r2 regions; pieces of a body joined only by an edge/node relabelled (`contact_mesh.relabel_islands`); all abdominal-viscera interface nodes split except the area around the kidneys (`crack_contact`); spikes relabelled (`relabel_spikes`, see attempt 6); free viscera surface moved 1 mm inward (`inward_gap`), no node inside the wall | volumes within 2 % (the 1 mm gap costs ~3 % of the viscera volume), no inverted tets, no hanging tets | done: synthetic and real (`contact_coarse_smooth2`) |
 | C2 | SOFA contact on the synthetic torso (`bano_sim.py --contact`): FreeMotionAnimationLoop, BlockGaussSeidelConstraintSolver, LocalMinDistance (alarm 3 mm, contact 0.5 mm), FrictionContactConstraint mu=0, triangle/line/point models on both sides, UncoupledConstraintCorrection with compliance 1/m per node | viscera < 1 mm inside the wall, nothing inverted, at rest | done (attempt 13, `synth_contact_p15`): LocalMinDistance without cone filter, triangle + point models, alarm 2 mm; pressure only, synthetic wall E x3 |
-| C3 | real pig: same, gravity (inverse + forward) and 12 mmHg on the free inner wall | same checks | running: `sbatch slurm/bano_contact_chain.sbatch` (C3 + C4 in one job), see below |
+| C3 | real pig: same, gravity (inverse + forward) and 12 mmHg on the free inner wall | same checks | failed with closed gravity steps (job 98019, switch to contact = impact); running with contact in the gravity steps (job 98021) |
 | C4 | evaluation, variant A with contact, viewer | | open |
 
 Kidneys for the attachment: nnInteractive, prompts `outputs/bano03/prompts/pre_kidneys.json` (one coronal box and one
@@ -271,14 +271,32 @@ C2 attempts on the synthetic torso (2026-12-22):
     (`contact.lmd_filter: false`, models triangle + point, alarm 2 mm, `transient_inverted: 20`).
     Limits of this test: no gravity (see 3) and a stiffer synthetic wall (see 8-9); 0.96 mm is close to the limit.
 
-**How to resume stage 6 (state 2026-12-22 22:40):** job 98019 (`slurm/bano_contact_chain.sbatch`, log
-`outputs/bano03/logs/contact-98019.out`) runs C3 (`full_contact`: mesh `contact_coarse_smooth2`, inverse gravity
-and gravity check with the cut closed, fixed point 1 iteration, then 12 mmHg on the free inner wall with contact
-and gravity), its evaluation, C4 variant A (`full_contact_pvisc`, reuses the gravity state), figures and viewer
-files. Check `outputs/bano03/sim/full_contact/checks.json` (pass: 0 inverted, at rest, < 1 mm inside). If it
-passed: put the table (do nothing / `full_contact` / `full_contact_pvisc`, from `outputs/bano03/eval/*.json`) into the
-local report and restart the viewer (`.venv/bin/python -m insufflation.bano_viewer --port 8082`). If it failed:
-diagnose as for C2: where are the inverted tets and the inside nodes (label, position, distance to the tied rim).
+C3 on the real pig (2026-12-22):
+1. Job 98019 (`full_contact`, gravity steps with the cut closed): the gravity steps are fine (fixed point: distance
+   of the gravity state to the CT shape mean 0.60 / p95 1.55 / max 2.16 mm, at rest), but insufflation fails at
+   once: 17 inverted tets at step 1, 789 at step 2 (637 in the diaphragm). Variant A (`full_contact_pvisc`, same
+   gravity state) fails the same way. The start state is clean (0 inverted, 0 viscera nodes inside the wall, gap
+   1 mm). Pressure only with contact from the CT shape works on the real mesh (`real_contact_p_test`, to load
+   0.35, 1 transient inversion), so the real geometry is not the problem.
+   Cause: the switch from the closed gravity state to the split mesh. Without contact the viscera accelerate
+   exactly at g after the switch (`real_split_nocontact_test`: 196 mm/s after one step): in the closed gravity
+   state they rest on the wall through the ties; split, they hang 1 mm from it and hit the wall within one step.
+   The Gauss-Seidel solver then has to stop the whole viscera weight at once (1000 iterations, not converged)
+   and the thin, stiff diaphragm breaks. Less contact compliance on the wall side (`--compliance-wall-scale 0.05`)
+   only reduces it (195 inverted at step 2). The synthetic full run (attempt 3) failed the same way.
+   So the deviation "gravity steps with the cut closed" does not work with contact.
+2. now: job 98021 (`full_contact_g`, `full_contact_g_pvisc`): gravity steps with contact too, as in Bano
+   (`--gravity-steps contact`), on the cleaned mesh without the cone filter (attempt 2 of C2 failed with the old
+   mesh and the filter on). Log `outputs/bano03/logs/contact-98021.out`.
+
+**How to resume stage 6 (state 2026-12-22 23:05):** check job 98021. If `outputs/bano03/sim/full_contact_g/checks.json`
+passes (0 inverted, at rest, < 1 mm inside): make the table with the scratch script logic (do nothing / Bano tied /
+A tied / `full_contact_g` / `full_contact_g_pvisc`, metrics from `outputs/bano03/eval/result_*.json`, inside-wall
+depth with `contact_mesh.points_in_tets`), put it into the local report, restart the viewer
+(`.venv/bin/python -m insufflation.bano_viewer --port 8082`; the chain already packed the runs). If it fails in
+the inverse gravity step: same diagnosis as for C2 (labels and positions of the inverted tets / inside nodes).
+Other ideas for the switch problem: close the gap in the gravity state (gap 0 at the start of insufflation), or
+start insufflation with strong damping for the first steps.
 
 Contact solver notes: `GenericConstraintSolver` no longer exists in SOFA 26.06 (use `BlockGaussSeidelConstraintSolver`).
 `LinearSolverConstraintCorrection` with SparseLDL did not finish one step in 150 s (thousands of contacts: each needs

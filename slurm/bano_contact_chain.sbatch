@@ -1,7 +1,7 @@
 #!/bin/bash
 # Stage 6 (C3 + C4) in one job: real pig with contact, evaluation, variant A with contact, figures, viewer files.
 # Usage: sbatch slurm/bano_contact_chain.sbatch [extra bano_sim.py flags for both runs]
-#   e.g. sbatch slurm/bano_contact_chain.sbatch --transient-inverted 20
+#   e.g. sbatch --export=ALL,MAIN=full_contact_g,VARA=full_contact_g_pvisc slurm/bano_contact_chain.sbatch --gravity-steps contact
 #SBATCH --job-name=bano_contact
 #SBATCH --output=outputs/bano03/logs/contact-%A.out
 #SBATCH --error=outputs/bano03/logs/contact-%A.err
@@ -15,8 +15,8 @@ source ~/miniforge3/etc/profile.d/conda.sh
 conda activate sofa
 export OMP_NUM_THREADS=4
 MESH=contact_coarse_smooth2
-MAIN=full_contact
-VARA=full_contact_pvisc
+MAIN=${MAIN:-full_contact}
+VARA=${VARA:-full_contact_pvisc}
 PY=.venv/bin/python
 sim() { python scripts/bano_sim.py "$@" 2>&1 | grep -v "^\[INFO\]"; }
 

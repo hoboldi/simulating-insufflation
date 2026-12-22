@@ -134,6 +134,11 @@ def run(mesh: dict, cfg_sim: dict, *, rest: np.ndarray, start: np.ndarray, gravi
             for k in range(4):
                 np.add.at(m_node, tets[:, k], vt * cfg_sim["density"] / 4.0)
             comp = 1.0 / np.maximum(m_node, 1e-9) * float(ct.get("compliance_scale", 1.0))
+            ws = float(ct.get("compliance_wall_scale", 1.0))
+            if ws != 1.0 and "tet_label" in mesh:  # wall-side nodes (wall, diaphragm, thorax) answer less to contact
+                from insufflation.contact_mesh import body_of
+                wn = np.unique(tets[body_of(mesh["tet_label"]) == 0])
+                comp[wn] *= ws
             body.addObject("UncoupledConstraintCorrection", useOdeSolverIntegrationFactors=True,
                            compliance=comp.tolist())
         else:
