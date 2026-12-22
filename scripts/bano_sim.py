@@ -118,6 +118,7 @@ def main():
     ap.add_argument("--wall-only", action="store_true")
     ap.add_argument("--solver", default=None, choices=["cg", "ldl"])
     ap.add_argument("--dt", type=float, default=None)
+    ap.add_argument("--cg-iters", type=int, default=None)
     ap.add_argument("--settle", type=float, default=None)
     ap.add_argument("--fp-iters", type=int, default=None, help="fixed-point iterations of the gravity compensation")
     ap.add_argument("--reuse-gravity", default=None, help="take rest shape + gravity state from this run (same mesh "
@@ -146,6 +147,8 @@ def main():
         sc["linear_solver"] = a.solver
     if a.dt:
         sc["dt"] = a.dt
+    if a.cg_iters:
+        sc["cg_iterations"] = a.cg_iters
     if a.settle is not None:
         sc["settle_s"] = a.settle
     if a.fp_iters is not None:

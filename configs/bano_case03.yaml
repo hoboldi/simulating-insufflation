@@ -36,6 +36,25 @@ mesh:
     wall_cell_circumradius: 13.0   # [A] (9 mm gave 37.7k nodes)
     max_facet_distance: 2.5
     max_radius_surface_delaunay_ball: 12.0
+  coarse_smooth:            # coarse + skin appendages (teats) removed: they inverted at 12 mmHg
+    voxel_mm: 4.0
+    max_cell_circumradius: 20.0
+    max_facet_distance: 2.5
+    max_radius_surface_delaunay_ball: 12.0
+    skin_opening_vox: 2     # [A] opening radius in voxels (removes skin protrusions narrower than ~16 mm)
+  coarse_smooth2:           # + smoothed label boundaries (creases of the cavity surface gave flat tets)
+    voxel_mm: 4.0
+    max_cell_circumradius: 20.0
+    max_facet_distance: 2.5
+    max_radius_surface_delaunay_ball: 12.0
+    skin_opening_vox: 2
+    label_sigma_vox: 1.0    # [A] Gaussian sigma (voxels) per label indicator before argmax
+  fine_smooth:
+    voxel_mm: 3.0
+    max_cell_circumradius: 10.0
+    max_facet_distance: 1.2
+    max_radius_surface_delaunay_ball: 8.0
+    skin_opening_vox: 3     # [A] ~18 mm
   fine:
     voxel_mm: 3.0
     max_cell_circumradius: 10.0

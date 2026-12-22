@@ -45,6 +45,8 @@ def main():
         vol, origin = M.resample_labels(lab, sp, org, vox, (z_lo, z_hi))
         zcut = (origin[2], origin[2] + (vol.shape[2] - 1) * vox)
         # make the crop a closed body: everything at the crop planes stays wall (cavities do not reach them)
+    vol = M.smooth_labels(vol, float(mp.get("label_sigma_vox", 0.0)))
+    vol, n_removed = M.remove_skin_protrusions(vol, int(mp.get("skin_opening_vox", 0)))
     vol = M.make_slits(vol, a.variant)
     log = str(sub(cfg, "logs", f"cgal_{name}.log"))
     m = M.build_mesh(vol, origin, vox, mp, log, a.variant)
@@ -52,7 +54,8 @@ def main():
     p, t, lab = m["points"], m["tets"], m["tet_label"]
     tv = M.tet_volumes(p, t)
     rep = {"name": name, "seconds": round(time.time() - t0, 1), "nodes": int(len(p)), "tets": int(len(t)),
-           "flipped_fixed": m["n_flipped"], "crack": m["crack"], "non_positive_tets": int((tv <= 1e-9).sum()), "zcut": zcut,
+           "flipped_fixed": m["n_flipped"], "crack": m["crack"],
+           "skin_protrusion_voxels_removed": n_removed, "skin_protrusion_ml_removed": n_removed * vox ** 3 / 1000, "non_positive_tets": int((tv <= 1e-9).sum()), "zcut": zcut,
            "volume_check": {}, "boundary_components": m["components"],
            "surfaces": {k: int(len(v)) for k, v in s.items()}}
     for L, nm in M_NAMES.items():

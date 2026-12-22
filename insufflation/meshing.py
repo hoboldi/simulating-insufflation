@@ -65,6 +65,44 @@ def resample_labels(labels: np.ndarray, spacing, origin, voxel_mm: float, zrange
     return out, lo
 
 
+def smooth_labels(vol: np.ndarray, sigma_vox: float) -> np.ndarray:
+    """Smooth region boundaries: Gaussian of each label's indicator, then argmax (background included). Removes
+    creases of the cavity surface that produced flat tets under pressure. The diaphragm keeps its voxels where its
+    smoothed share is >= 0.45 (thin sheet), so it stays closed."""
+    if sigma_vox <= 0:
+        return vol
+    labs = [0, WALL, DIAPHRAGM, ABDO, THORAX]
+    sm = np.stack([ndimage.gaussian_filter((vol == L).astype(np.float32), sigma_vox) for L in labs])
+    out = np.asarray(labs, np.uint8)[np.argmax(sm, axis=0)]
+    keep_d = (sm[2] >= 0.45) & (out > 0)
+    out[keep_d] = DIAPHRAGM
+    return out
+
+
+def remove_skin_protrusions(vol: np.ndarray, radius_vox: int) -> tuple[np.ndarray, int]:
+    """Morphological opening of the body: removes thin skin appendages (case 03: teats, which inverted under the
+    stretch of 12 mmHg). Only wall voxels are removed. Returns (volume, removed voxels)."""
+    if radius_vox <= 0:
+        return vol, 0
+    r = radius_vox
+    g = np.mgrid[-r:r + 1, -r:r + 1, -r:r + 1]
+    ball = (g ** 2).sum(0) <= r * r
+    body = vol > 0
+    opened = ndimage.binary_opening(np.pad(body, r + 1), ball)[r + 1:-r - 1, r + 1:-r - 1, r + 1:-r - 1]
+    rem = body & ~opened & (vol == WALL)
+    # keep the crop planes intact (opening would erode the cut ends)
+    rem[:, :, : r + 1] = False
+    rem[:, :, -r - 1:] = False
+    out = vol.copy()
+    out[rem] = 0
+    # keep only the largest body component
+    lab, n = ndimage.label(out > 0)
+    if n > 1:
+        big = 1 + np.argmax(np.bincount(lab.ravel())[1:])
+        out[(lab != big) & (lab > 0)] = 0
+    return out, int((vol > 0).sum() - (out > 0).sum())
+
+
 def make_slits(vol: np.ndarray, variant: str, attach_posterior: bool = True) -> np.ndarray:
     """Turn a one-voxel layer of the viscera blocks into background (= gas gap / slit). Axis 1 is posterior (+P)."""
     v = vol.copy()
