@@ -197,8 +197,8 @@ Plan and status (update after each step):
 | C0 | case coordinates out of the public config (`docs/local/bano_case03.local.yaml`, merged by `load_config`) | | done |
 | C1 | mesh with separate bodies (`bano_mesh.py --variant contact`): conforming CGAL mesh of the r2 regions; pieces of a body joined only by an edge/node relabelled (`contact_mesh.relabel_islands`); all abdominal-viscera interface nodes split except the area around the kidneys (`crack_contact`); spikes relabelled (`relabel_spikes`, see attempt 6); free viscera surface moved 1 mm inward (`inward_gap`), no node inside the wall | volumes within 2 % (the 1 mm gap costs ~3 % of the viscera volume), no inverted tets, no hanging tets | done: synthetic and real (`contact_coarse_smooth2`) |
 | C2 | SOFA contact on the synthetic torso (`bano_sim.py --contact`): FreeMotionAnimationLoop, BlockGaussSeidelConstraintSolver, LocalMinDistance (alarm 3 mm, contact 0.5 mm), FrictionContactConstraint mu=0, triangle/line/point models on both sides, UncoupledConstraintCorrection with compliance 1/m per node | viscera < 1 mm inside the wall, nothing inverted, at rest | done (attempt 13, `synth_contact_p15`): LocalMinDistance without cone filter, triangle + point models, alarm 2 mm; pressure only, synthetic wall E x3 |
-| C3 | real pig: same, gravity (inverse + forward) and 12 mmHg on the free inner wall | same checks | failed with closed gravity steps (job 98019, switch to contact = impact); running with contact in the gravity steps (job 98021) |
-| C4 | evaluation, variant A with contact, viewer | | open |
+| C3 | real pig: same, gravity (inverse + forward) and 12 mmHg on the free inner wall | same checks | failed: closed gravity steps -> impact at the switch (98019); gravity steps with contact -> pinching at the front-cranial corner in inverse gravity (98021) |
+| C4 | evaluation, variant A with contact, viewer | | not done (no stable contact run) |
 
 Kidneys for the attachment: nnInteractive, prompts `outputs/bano03/prompts/pre_kidneys.json` (one coronal box and one
 point per kidney, placed on the CT by eye, not from manual labels). The left mask probably includes some tissue next
@@ -285,9 +285,19 @@ C3 on the real pig (2026-12-22):
    and the thin, stiff diaphragm breaks. Less contact compliance on the wall side (`--compliance-wall-scale 0.05`)
    only reduces it (195 inverted at step 2). The synthetic full run (attempt 3) failed the same way.
    So the deviation "gravity steps with the cut closed" does not work with contact.
-2. now: job 98021 (`full_contact_g`, `full_contact_g_pvisc`): gravity steps with contact too, as in Bano
-   (`--gravity-steps contact`), on the cleaned mesh without the cone filter (attempt 2 of C2 failed with the old
-   mesh and the filter on). Log `outputs/bano03/logs/contact-98021.out`.
+2. Job 98021 (`full_contact_g`, gravity steps with contact, as Bano): inverse gravity failed at step 15 (load
+   0.22, speed 149 mm/s): 29 inverted tets (21 viscera, 5 wall, 3 diaphragm), all at the front-cranial corner
+   (x -109..78, y -309..-250, z -1336..-1257): the viscera are pushed against the front wall (gravity reversed)
+   and get pinched where it meets the diaphragm. Same pattern as C2 attempt 2 on the synthetic torso.
+   State at `outputs/bano03/sim/full_contact_g/fail_state.npz`.
+
+**Status at the end of the session (2026-12-22 23:05): contact is not stable on the real pig yet.** Solved: mesh
+defects (spikes, folds), missed contacts (cone filter), synthetic pressure test passes. Open: (a) the switch from
+the closed gravity state to contact (impact), (b) inverse gravity with contact (pinching at the front-cranial
+corner). Both are large, fast motions of the viscera against the stiff diaphragm with the uncoupled (mass-only)
+contact correction, which ignores the stiffness. Ideas, not tried: slower gravity ramp / more damping in the
+gravity steps; gap 0 at the switch; an exact correction on fewer contacts (decimated collision surfaces with
+LinearSolverConstraintCorrection or PrecomputedConstraintCorrection); separate the thoracic viscera too.
 
 **How to resume stage 6 (state 2026-12-22 23:05):** check job 98021. If `outputs/bano03/sim/full_contact_g/checks.json`
 passes (0 inverted, at rest, < 1 mm inside): make the table with `scripts/bano_table_contact.py` (sofa env; do nothing / Bano tied /
