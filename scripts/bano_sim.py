@@ -117,6 +117,11 @@ def main():
     ap.add_argument("--ramp", type=float, default=None)
     ap.add_argument("--wall-only", action="store_true")
     ap.add_argument("--solver", default=None, choices=["cg", "ldl"])
+    ap.add_argument("--dt", type=float, default=None)
+    ap.add_argument("--settle", type=float, default=None)
+    ap.add_argument("--fp-iters", type=int, default=None, help="fixed-point iterations of the gravity compensation")
+    ap.add_argument("--reuse-gravity", default=None, help="take rest shape + gravity state from this run (same mesh "
+                    "and materials only, e.g. for the pressure variations)")
     a = ap.parse_args()
     cfg = load_config(a.config)
     sc = copy.deepcopy(cfg["sim"])
@@ -139,19 +144,31 @@ def main():
         sc["ramp_s"] = a.ramp
     if a.solver:
         sc["linear_solver"] = a.solver
+    if a.dt:
+        sc["dt"] = a.dt
+    if a.settle is not None:
+        sc["settle_s"] = a.settle
+    if a.fp_iters is not None:
+        sc["gravity_fixed_point_iters"] = a.fp_iters
     mesh = load_mesh(cfg, a.mesh, a.wall_only)
     x_ct = mesh["points"]
     g = np.asarray(sc["gravity_dir"], float) * sc["gravity"]
     log(f"mesh {a.mesh}: {len(x_ct)} nodes, {len(mesh['tets'])} tets, fixed {len(mesh['fixed'])}, "
         f"pressure faces {len(mesh['pressure_faces'])}; materials {sc['materials']}; p={p_mmhg} mmHg; g={g}")
     summary = {"name": name, "mesh": a.mesh, "wall_only": a.wall_only, "ramp_s": sc["ramp_s"],
-               "linear_solver": sc.get("linear_solver", "cg"), "steps": a.steps, "pressure_mmhg": p_mmhg, "materials": sc["materials"],
+               "linear_solver": sc.get("linear_solver", "cg"), "dt": sc["dt"], "steps": a.steps, "pressure_mmhg": p_mmhg, "materials": sc["materials"],
                "gravity": None if a.no_gravity else g.tolist(), "fixed_nodes": int(len(mesh["fixed"])), "runs": {}}
     dur = a.duration or (sc["ramp_s"] + sc["settle_s"])
     rest, start = x_ct.copy(), x_ct.copy()
     use_g = a.steps in ("gravity", "full") and not a.no_gravity
 
-    if use_g:
+    if use_g and a.reuse_gravity:
+        prev = np.load(out_dir(cfg) / "sim" / a.reuse_gravity / "result.npz")
+        assert prev["rest"].shape == x_ct.shape, "mesh differs"
+        rest, start = prev["rest"], prev["start"]
+        summary["reused_gravity_from"] = a.reuse_gravity
+        log(f"reusing rest shape and gravity state from {a.reuse_gravity}")
+    elif use_g:
         # Bano: inverse gravity -> gravity-free rest shape; then refine by fixed-point iterations.
         # Own choice: the slit is closed during these steps (no contact in the tied model).
         mc = closed_mesh(mesh) if len(mesh["free_abdo"]) else mesh
@@ -167,7 +184,7 @@ def main():
             rest = rest[mc["dup2orig"]]
         hist = []
         for it in range(sc["gravity_fixed_point_iters"] + 1):
-            rg = S.run(mc, sc, rest=rest, start=x_ct, gravity_vec=g, gravity_ramp=False, pressure_pa=0.0,
+            rg = S.run(mc, sc, rest=rest, start=rest, gravity_vec=g, gravity_ramp=True, pressure_pa=0.0,
                        duration_s=dur, ramp_s=sc["ramp_s"], label=f"gravity check it{it}", log=log)
             xg_full = rg["final"][mc["dup2orig"]] if "dup2orig" in mc else rg["final"]
             err = np.linalg.norm(xg_full - x_ct, axis=1)

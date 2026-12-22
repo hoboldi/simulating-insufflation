@@ -109,3 +109,36 @@ Kept small so track B's evaluation can replace it.
 - Checks (`<name>.json`): node/tet counts, volume per region vs the resampled mask (2 % limit), degenerate tets,
   vertices shared between boundary components, element quality.
 - `--synthetic`: ellipsoid torso (wall 14 mm, diaphragm 8 mm) through the same code, as a regression test.
+
+## Stage 4: simulation (`insufflation/sim/sofa_scene.py`, `scripts/bano_sim.py`, conda env `sofa`)
+
+Units mm, g, s (stress in Pa). One MechanicalObject for the whole tied mesh; `TetrahedronFEMForceField`
+(`method="large"`, co-rotational, one E and ν per tet: wall 24 kPa/0.49, abdominal viscera 15 kPa/0.45, thoracic
+viscera 7 kPa/0.45, diaphragm 240 kPa/0.45), `DiagonalMass` (`Vec3,Vec3`, density 1e-3 g/mm³),
+`EulerImplicitSolver` (Rayleigh damping, quasi-static), `SparseLDLSolver`, `FixedProjectiveConstraint`,
+`SurfacePressureForceField` on the wall side of the slit (child node with a `TriangleSetTopologyContainer`, uses
+the parent's MechanicalObject). Loads are ramped with a smooth step by a Python loop (`Ramp`).
+
+- **Gravity direction:** from the CT table (stage 0: table centroid posterior of the body) → pig supine → +P.
+- **Fixed strip:** skin nodes within `fixed_strip_mm` of the most table-side skin point, per 10 mm z-bin, whole
+  length (Bano: posterior skin strip, table contact). The crop planes are free.
+- **Pressure faces must be flipped** (`flip_pressure_faces: true`): with the faces as oriented from the wall tets the
+  synthetic cavity collapsed (18.4 L → 2.8 L); flipped it grows.
+- **Gravity (Bano):** inverse gravity (−g) on the CT shape → gravity-free rest shape; then normal gravity from that
+  rest shape (ramped) and fixed-point refinement `rest ← rest − (x_g − x_CT)`; distance to the CT is reported per
+  iteration. During the gravity steps the slit is **closed** (duplicated nodes merged back and fixed), because
+  without contact the viscera would fall through the front wall under −g. Own choice.
+- **Insufflation:** from the gravity state, gravity on, pressure ramped 0 → 12 mmHg, then held until at rest.
+- **Linear solver:** `CGLinearSolver` with 200 iterations did not converge with ν = 0.49 (it damped the motion
+  artificially: the inverse-gravity displacement was 4 mm vs 10 mm with LDL at the same time). `SparseLDLSolver` is
+  used (about 2.5–4 s per step at 12k nodes on 2–4 cores).
+- **Checks after every run** (`checks()`, also per step for NaN/inversion/displacement, the run stops at the first
+  failure): NaN, inverted tets, displacement > 300 mm, wall volume change > 5 %, p99 node speed at the end
+  > 5 mm/s (not at rest), viscera nodes behind the wall-side slit faces (penetration, flagged > 10 mm).
+- `--wall-only`: only wall + diaphragm tets, pressure on the whole abdominal cavity surface (Bano's wall test).
+- Sensitivity options: `--pressure-mmhg`, `--E-viscera`, `--nu-wall`, `--reuse-gravity <run>` (same mesh and
+  materials only), `--dt`, `--settle`, `--fp-iters`.
+- Slurm: `sbatch slurm/bano_sim.sbatch --mesh tied_coarse --steps full --name full_coarse`.
+
+Contact (Bano's separate bodies with collision) is **not** implemented; the tied fallback is used everywhere. See the
+local report for why and what is left.

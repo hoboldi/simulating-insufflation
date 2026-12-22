@@ -30,6 +30,12 @@ mesh:
     max_cell_circumradius: 20.0
     max_facet_distance: 2.5
     max_radius_surface_delaunay_ball: 12.0
+  coarsew:                  # coarse, but smaller cells in wall + diaphragm (front wall inverted at 12 mmHg with 20 mm)
+    voxel_mm: 4.0
+    max_cell_circumradius: 20.0
+    wall_cell_circumradius: 13.0   # [A] (9 mm gave 37.7k nodes)
+    max_facet_distance: 2.5
+    max_radius_surface_delaunay_ball: 12.0
   fine:
     voxel_mm: 3.0
     max_cell_circumradius: 10.0
@@ -58,6 +64,7 @@ sim:
   rayleigh_stiffness: 0.05  # [A]
   ramp_s: 1.0               # [A] load ramp duration (pressure / gravity)
   settle_s: 1.5             # [A] extra time at full load
+  linear_solver: ldl        # [A] SparseLDLSolver. CG (200 it.) did not converge with nu 0.49 and damped the motion artificially
   cg_iterations: 200
   cg_tolerance: 1.0e-8
   gravity_fixed_point_iters: 2   # [A] refinement of the gravity-free rest shape

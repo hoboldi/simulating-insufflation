@@ -118,7 +118,8 @@ def evaluate(cfg, sim: dict, name: str) -> dict:
     zr = roi(cfg)
     res = {"name": name, "z_range": zr, "metric": Q.compare(sim, gt, zr)}
     # gas volume = cavity volume - viscera volume (closed surfaces)
-    res["gas_ml"] = Q.closed_volume_ml(*sim["inner_wall"]) - Q.closed_volume_ml(*sim["abdominal_viscera"])
+    pre_visc = pre["abdominal_viscera"]
+    res["gas_ml"] = Q.closed_volume_ml(*sim["inner_wall"]) - Q.closed_volume_ml(*sim.get("abdominal_viscera", pre_visc))
     res["gt_gas_ml"] = Q.closed_volume_ml(*gt["inner_wall"]) - Q.closed_volume_ml(*gt["abdominal_viscera"])
     mid_x = float(np.median(pre["skin"][0][:, 0]))
     lab = np.load(out_dir(cfg) / "regions" / "labels_pre.npz")
@@ -141,7 +142,7 @@ def print_table(res):
         f, r = d["sim_to_gt"], d["gt_to_sim"]
         print(f"  {s:18s} sim->gt {f['mean']:6.1f} ± {f['sd']:5.1f}  Q1-3 {f['q1']:5.1f} {f['q2']:5.1f} {f['q3']:5.1f}  max {f['max']:6.1f} | gt->sim {r['mean']:6.1f} ± {r['sd']:5.1f}")
     fl = res["front_lift_mm"]
-    print(f"  gas {res['gas_ml']:.0f} mL (real {res['gt_gas_ml']:.0f}); front lift mean {fl['sim_mean']:.1f} max {fl['sim_max']:.1f} mm (real {fl['gt_mean']:.1f} / {fl['gt_max']:.1f})")
+    print(f"  gas {res['gas_ml']:.0f} mL (viscera = pre if not simulated) (real {res['gt_gas_ml']:.0f}); front lift mean {fl['sim_mean']:.1f} max {fl['sim_max']:.1f} mm (real {fl['gt_mean']:.1f} / {fl['gt_max']:.1f})")
 
 
 def cmd_baseline(cfg, a):

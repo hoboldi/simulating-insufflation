@@ -152,14 +152,18 @@ def closed_volume_ml(verts, faces) -> float:
     return abs(float(tm.volume)) / 1000.0
 
 
-def front_lift(skin_verts: np.ndarray, mid_x: float, zrange, halfwidth: float = 20.0, nbins: int = 40) -> np.ndarray:
-    """Most anterior skin y (LPS, anterior = smaller y) along z near the midline. Returns (nbins,) array (NaN if empty)."""
-    sel = (np.abs(skin_verts[:, 0] - mid_x) < halfwidth) & keep_mask(skin_verts, zrange)
+def front_lift(skin_verts: np.ndarray, mid_x: float, zrange, band=(30.0, 60.0), nbins: int = 40) -> np.ndarray:
+    """Most anterior skin y (LPS, anterior = smaller y) along z, in two bands left and right of the midline
+    (|x - mid| in `band` mm), averaged. The midline itself is avoided: case 03 has a ventral appendage
+    (probably the prepuce) that sticks out ~65 mm. Returns (nbins,) array (NaN if empty)."""
+    dx = np.abs(skin_verts[:, 0] - mid_x)
+    sel = (dx >= band[0]) & (dx <= band[1]) & keep_mask(skin_verts, zrange)
     v = skin_verts[sel]
+    side = v[:, 0] > mid_x
     edges = np.linspace(zrange[0], zrange[1], nbins + 1)
     out = np.full(nbins, np.nan)
     for i in range(nbins):
         s = (v[:, 2] >= edges[i]) & (v[:, 2] < edges[i + 1])
-        if s.any():
-            out[i] = v[s, 1].min()
+        vals = [v[s & side, 1].min() if np.any(s & side) else np.nan, v[s & ~side, 1].min() if np.any(s & ~side) else np.nan]
+        out[i] = np.nanmean(vals) if not np.all(np.isnan(vals)) else np.nan
     return out

@@ -108,13 +108,18 @@ def tet_volumes(p, t):
 def run_cgal(vol: np.ndarray, voxel_mm: float, params: dict, log_path: str):
     import pygalmesh
 
+    cell = params["max_cell_circumradius"]
+    if params.get("wall_cell_circumradius"):  # smaller cells in wall + diaphragm (bending through the thickness)
+        cell = {WALL: params["wall_cell_circumradius"], DIAPHRAGM: params["wall_cell_circumradius"],
+                ABDO: cell, THORAX: cell, "default": cell}
     with redirect_fd(log_path):
         mesh = pygalmesh.generate_from_array(
             vol, [voxel_mm] * 3,
-            max_cell_circumradius=params["max_cell_circumradius"],
+            max_cell_circumradius=cell,
             max_facet_distance=params["max_facet_distance"],
             max_radius_surface_delaunay_ball=params.get("max_radius_surface_delaunay_ball", 0.0),
-            max_circumradius_edge_ratio=params.get("max_circumradius_edge_ratio", 3.0),
+            max_circumradius_edge_ratio=params.get("max_circumradius_edge_ratio", 2.0),
+            min_facet_angle=params.get("min_facet_angle", 25.0),
             verbose=False, seed=0,
         )
     pts = np.asarray(mesh.points, float)
