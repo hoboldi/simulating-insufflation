@@ -278,7 +278,7 @@ and gravity), its evaluation, C4 variant A (`full_contact_pvisc`, reuses the gra
 files. Check `outputs/bano03/sim/full_contact/checks.json` (pass: 0 inverted, at rest, < 1 mm inside). If it
 passed: put the table (do nothing / `full_contact` / `full_contact_pvisc`, from `outputs/bano03/eval/*.json`) into the
 local report and restart the viewer (`.venv/bin/python -m insufflation.bano_viewer --port 8082`). If it failed:
-`scripts/`-free diagnosis as for C2 (where are the inverted tets / inside nodes: label, distance to the tied rim).
+diagnose as for C2: where are the inverted tets and the inside nodes (label, position, distance to the tied rim).
 
 Contact solver notes: `GenericConstraintSolver` no longer exists in SOFA 26.06 (use `BlockGaussSeidelConstraintSolver`).
 `LinearSolverConstraintCorrection` with SparseLDL did not finish one step in 150 s (thousands of contacts: each needs
