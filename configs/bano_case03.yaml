@@ -55,6 +55,13 @@ mesh:
     max_facet_distance: 1.2
     max_radius_surface_delaunay_ball: 8.0
     skin_opening_vox: 3     # [A] ~18 mm
+  fine_smooth2:             # mesh sensitivity: same smoothing in mm as coarse_smooth2 (opening ~8-9 mm, sigma 4 mm)
+    voxel_mm: 3.0
+    max_cell_circumradius: 10.0
+    max_facet_distance: 1.2
+    max_radius_surface_delaunay_ball: 8.0
+    skin_opening_vox: 3
+    label_sigma_vox: 1.33
   fine:
     voxel_mm: 3.0
     max_cell_circumradius: 10.0
