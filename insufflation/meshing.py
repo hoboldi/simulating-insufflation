@@ -288,6 +288,20 @@ def build_mesh(vol: np.ndarray, origin, voxel_mm: float, params: dict, log_path:
     crack, crack_faces = None, None
     if variant == "tied":
         pts, tets, crack, crack_faces = crack_tied(pts, tets, lab)
+    elif variant == "contact":  # stage 6: separate bodies (see insufflation/contact_mesh.py)
+        from insufflation import contact_mesh as C
+
+        lab, n_relab = C.relabel_islands(tets, lab)
+        tied_fn = params["_tied_fn"](pts, tets, lab)
+        pts, tets, crack, crack_faces = C.crack_contact(pts, tets, lab, tied_fn)
+        crack["relabelled_tets"] = n_relab
+        keep = np.intersect1d(np.unique(crack_faces["free_abdo"]),
+                              np.unique(np.concatenate([crack_faces["attached_abdo"].ravel(),
+                                                        crack_faces["free_wall"].ravel()])))
+        pts, gap_info = C.inward_gap(pts, tets, crack_faces["free_abdo"], float(params.get("contact_gap_mm", 1.0)),
+                                     keep_nodes=keep)
+        crack["gap"] = gap_info
+        crack["hanging_tets"] = int(len(C.hanging_tets(tets)))
     f, owner, other = boundary_and_interfaces(tets, lab)
     bnd = other < 0
     out = {"points": pts, "tets": tets, "tet_label": lab, "n_flipped": n_flipped, "variant": variant,
@@ -337,7 +351,7 @@ def surfaces(m: dict, zcut) -> dict:
     out = {"skin": bf[skin], "cut": bf[comp == outer & is_cut] if False else bf[(comp == outer) & is_cut]}
     abdo_comp = set(np.unique(comp[lb == ABDO]).tolist())
     thor_comp = set(np.unique(comp[lb == THORAX]).tolist())
-    if m["variant"] == "tied":
+    if m["variant"] in ("tied", "contact"):
         cf = m["crack_faces"]
         crack_set = set(map(tuple, np.sort(np.vstack([cf["free_wall"], cf["free_abdo"]]), 1).tolist()))
         is_crack = np.array([tuple(x) in crack_set for x in np.sort(bf, 1).tolist()])

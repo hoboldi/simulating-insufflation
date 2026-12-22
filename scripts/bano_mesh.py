@@ -24,7 +24,7 @@ from insufflation.bano import load_config, out_dir, save_json, sub  # noqa: E402
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=None)
-    ap.add_argument("--variant", default="tied", choices=["tied", "separate"])
+    ap.add_argument("--variant", default="tied", choices=["tied", "separate", "contact"])
     ap.add_argument("--level", default="coarse")
     ap.add_argument("--synthetic", action="store_true")
     a = ap.parse_args()
@@ -47,12 +47,18 @@ def main():
         # make the crop a closed body: everything at the crop planes stays wall (cavities do not reach them)
     vol = M.smooth_labels(vol, float(mp.get("label_sigma_vox", 0.0)))
     vol, n_removed = M.remove_skin_protrusions(vol, int(mp.get("skin_opening_vox", 0)))
-    vol = M.make_slits(vol, a.variant)
+    if a.variant != "contact":
+        vol = M.make_slits(vol, a.variant)
+    else:
+        mp = dict(mp)
+        mp["_tied_fn"] = tied_area(cfg, a.synthetic, origin)
+        mp["contact_gap_mm"] = float(cfg.get("contact", {}).get("gap_mm", 1.0))
     log = str(sub(cfg, "logs", f"cgal_{name}.log"))
     m = M.build_mesh(vol, origin, vox, mp, log, a.variant)
     s = M.surfaces(m, zcut)
     p, t, lab = m["points"], m["tets"], m["tet_label"]
     tv = M.tet_volumes(p, t)
+    mp.pop("_tied_fn", None)
     rep = {"name": name, "seconds": round(time.time() - t0, 1), "nodes": int(len(p)), "tets": int(len(t)),
            "flipped_fixed": m["n_flipped"], "crack": m["crack"],
            "skin_protrusion_voxels_removed": n_removed, "skin_protrusion_ml_removed": n_removed * vox ** 3 / 1000, "non_positive_tets": int((tv <= 1e-9).sum()), "zcut": zcut,
@@ -91,6 +97,41 @@ def main():
     save_json(sub(cfg, "mesh", f"{name}.json"), rep)
     print(json.dumps({k: v for k, v in rep.items() if k != "boundary_components"}, indent=1))
     print("boundary components:", [(c["faces"], [round(x) for x in c["bbox_size"]], c["owner_labels"]) for c in m["components"]])
+
+
+def tied_area(cfg, synthetic, origin):
+    """Stage 6: where the abdominal viscera stay attached to the back wall [A]: interface faces within
+    contact.tie_margin_mm of the kidneys (nnInteractive, pre) AND posterior of the block centroid of their axial slice.
+    Synthetic torso: two spheres (r 40 mm) left/right of the midline at the back of the abdominal cavity."""
+    from insufflation import contact_mesh as C
+
+    cc = cfg.get("contact", {})
+    margin = float(cc.get("tie_margin_mm", 10.0))
+    if synthetic:
+        kid = []
+        for cx in (90.0, 210.0):
+            g = np.mgrid[-40:41:4, -40:41:4, -60:61:4].reshape(3, -1).T.astype(float)
+            g = g[(g[:, 0] / 40) ** 2 + (g[:, 1] / 40) ** 2 + (g[:, 2] / 60) ** 2 <= 1]
+            kid.append(g + np.array([cx, 200.0, 250.0]))
+        kid = np.vstack(kid)
+    else:
+        z = np.load(out_dir(cfg) / "seg" / "pre_kidneys.npz")
+        lz = np.load(out_dir(cfg) / "regions" / "labels_pre.npz")
+        kid = np.argwhere(z["work"]) * lz["spacing"] + lz["origin"]
+
+    def make(pts, tets, lab):
+        near = C.near_points_fn(kid, margin)
+        ac = pts[tets[lab == M.ABDO]].mean(1)
+        edges = np.arange(ac[:, 2].min() - 10, ac[:, 2].max() + 20, 10.0)
+        b = np.clip(np.digitize(ac[:, 2], edges) - 1, 0, len(edges) - 2)
+        yc = np.array([ac[b == i, 1].mean() if np.any(b == i) else np.nan for i in range(len(edges) - 1)])
+        yc = np.where(np.isnan(yc), np.nanmean(yc), yc)
+
+        def fn(q):
+            bq = np.clip(np.digitize(q[:, 2], edges) - 1, 0, len(edges) - 2)
+            return near(q) & (q[:, 1] > yc[bq])  # +y = posterior (LPS; synthetic: table side)
+        return fn
+    return make
 
 
 M_NAMES = {1: "wall", 2: "diaphragm", 3: "abdominal_viscera", 4: "thoracic_viscera"}

@@ -83,7 +83,20 @@ def run(mesh: dict, cfg_sim: dict, *, rest: np.ndarray, start: np.ndarray, gravi
     root = Sofa.Core.Node("root")
     root.dt = dt
     root.gravity = (g * (0.0 if gravity_ramp else 1.0)).tolist()
-    root.addObject("DefaultAnimationLoop")
+    ct = mesh.get("contact")
+    if ct:
+        # stage 6: Lagrangian frictionless contact between the wall side and the viscera side of the cut
+        root.addObject("FreeMotionAnimationLoop")
+        root.addObject("BlockGaussSeidelConstraintSolver", maxIterations=int(ct.get("gs_iterations", 1000)),
+                       tolerance=float(ct.get("gs_tolerance", 1e-6)))
+        root.addObject("CollisionPipeline")
+        root.addObject("BruteForceBroadPhase")
+        root.addObject("BVHNarrowPhase")
+        root.addObject("LocalMinDistance", alarmDistance=float(ct["alarm_mm"]), contactDistance=float(ct["contact_mm"]),
+                       angleCone=0.0)
+        root.addObject("CollisionResponse", response="FrictionContactConstraint", responseParams=f"mu={ct['mu']}")
+    else:
+        root.addObject("DefaultAnimationLoop")
     body = root.addChild("body")
     body.addObject("EulerImplicitSolver", rayleighMass=cfg_sim["rayleigh_mass"],
                    rayleighStiffness=cfg_sim["rayleigh_stiffness"])
@@ -108,8 +121,24 @@ def run(mesh: dict, cfg_sim: dict, *, rest: np.ndarray, start: np.ndarray, gravi
         pn.addObject("TriangleSetTopologyContainer", triangles=mesh["pressure_faces"].tolist())
         spf = pn.addObject("SurfacePressureForceField", pressure=0.0,
                            useTangentStiffness=bool(cfg_sim.get("pressure_tangent_stiffness", True)))
+    if ct:
+        if ct.get("correction", "linear") == "uncoupled":
+            body.addObject("UncoupledConstraintCorrection", useOdeSolverIntegrationFactors=True)
+        else:
+            body.addObject("LinearSolverConstraintCorrection")
+        models = ct.get("models", {"coll_wall": ("Triangle",), "coll_visc": ("Point",)})
+        for nm, faces in (("coll_wall", ct["wall_faces"]), ("coll_visc", ct["visc_faces"])):
+            idx = np.unique(faces)
+            loc = np.searchsorted(idx, faces)
+            cn = body.addChild(nm)
+            cn.addObject("MeshTopology", position=p0[idx].tolist(), triangles=loc.tolist())
+            cn.addObject("MechanicalObject", template="Vec3d", position=p0[idx].tolist())
+            for mdl in models[nm]:
+                cn.addObject(f"{mdl}CollisionModel")
+            cn.addObject("SubsetMapping", indices=idx.tolist())
     Sofa.Simulation.init(root)
 
+    record_every = int(cfg_sim.get("record_every", record_every))
     ramp = Ramp(ramp_s)
     n_steps = int(round(duration_s / dt))
     v0 = tet_volumes(rest, tets)
@@ -186,21 +215,71 @@ def checks(mesh, rest, start, x, v, cfg_sim, status) -> dict:
     out["final_speed_p99"] = float(np.percentile(sp, 99))
     if out["final_speed_p99"] > c["max_final_speed_mm_s"]:
         out["flags"].append(f"not at rest: p99 speed {out['final_speed_p99']:.1f} mm/s")
-    # organs inside the wall: viscera-side slit nodes must stay on the gas side of the wall-side slit faces
+    # organs inside the wall: viscera-side slit nodes must stay on the viscera side of the wall-side faces
     if "free_wall" in mesh and len(mesh["free_wall"]) and len(mesh.get("free_abdo", [])):
-        from scipy.spatial import cKDTree
-
-        fw = mesh["free_wall"]
-        a, b, cc = x[fw[:, 0]], x[fw[:, 1]], x[fw[:, 2]]
-        n = np.cross(b - a, cc - a)
-        n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
-        cen = (a + b + cc) / 3
-        an = np.unique(mesh["free_abdo"])
-        d, j = cKDTree(cen).query(x[an])
-        depth = -np.einsum("ij,ij->i", x[an] - cen[j], n[j])  # > 0: viscera node behind the wall-side face
-        pen = np.maximum(depth, 0.0) * (d < 30.0)
+        shared = np.intersect1d(np.unique(mesh["free_wall"]), np.unique(mesh["free_abdo"]))
+        an = np.setdiff1d(np.unique(mesh["free_abdo"]), shared)
+        ref = mesh["free_wall"]
+        if mesh.get("attached_wall") is not None and len(mesh["attached_wall"]):
+            ref = np.vstack([ref, mesh["attached_wall"]])  # closed inner wall surface: no open edges near the tie
+        depth = penetration_depth(x, ref, x[an])
+        pen = np.maximum(depth, 0.0)
         out["viscera_penetration_mm"] = {"max": float(pen.max()), "p99": float(np.percentile(pen, 99)),
-                                         "n_over_2mm": int((pen > 2.0).sum())}
-        if pen.max() > 10.0:
-            out["flags"].append(f"viscera penetrate the wall by up to {pen.max():.0f} mm")
+                                         "n_over_1mm": int((pen > 1.0).sum()), "n_over_2mm": int((pen > 2.0).sum())}
+        lim = float(c.get("max_penetration_mm", 10.0))
+        if pen.max() > lim:
+            out["flags"].append(f"viscera penetrate the wall by up to {pen.max():.1f} mm (limit {lim} mm)")
     return out
+
+
+def closest_on_triangles(p, a, b, c):
+    """Closest points on triangles (a, b, c) to points p (all (N,3)); Ericson, Real-Time Collision Detection."""
+    ab, ac, ap = b - a, c - a, p - a
+    d1, d2 = np.einsum("ij,ij->i", ab, ap), np.einsum("ij,ij->i", ac, ap)
+    bp = p - b
+    d3, d4 = np.einsum("ij,ij->i", ab, bp), np.einsum("ij,ij->i", ac, bp)
+    cp = p - c
+    d5, d6 = np.einsum("ij,ij->i", ab, cp), np.einsum("ij,ij->i", ac, cp)
+    va, vb, vc = d3 * d6 - d5 * d4, d5 * d2 - d1 * d6, d1 * d4 - d3 * d2
+    denom = np.where(np.abs(va + vb + vc) < 1e-30, 1e-30, va + vb + vc)
+    v, w = vb / denom, vc / denom
+    res = a + ab * v[:, None] + ac * w[:, None]
+    m = (d1 <= 0) & (d2 <= 0); res[m] = a[m]
+    m = (d3 >= 0) & (d4 <= d3); res[m] = b[m]
+    m = (d6 >= 0) & (d5 <= d6); res[m] = c[m]
+    m = (vc <= 0) & (d1 >= 0) & (d3 <= 0)
+    t = d1 / np.where(np.abs(d1 - d3) < 1e-30, 1e-30, d1 - d3); res[m] = (a + ab * t[:, None])[m]
+    m = (vb <= 0) & (d2 >= 0) & (d6 <= 0)
+    t = d2 / np.where(np.abs(d2 - d6) < 1e-30, 1e-30, d2 - d6); res[m] = (a + ac * t[:, None])[m]
+    m = (va <= 0) & ((d4 - d3) >= 0) & ((d5 - d6) >= 0)
+    t = (d4 - d3) / np.where(np.abs((d4 - d3) + (d5 - d6)) < 1e-30, 1e-30, (d4 - d3) + (d5 - d6))
+    res[m] = (b + (c - b) * t[:, None])[m]
+    return res
+
+
+def penetration_depth(x, wall_faces, q, k: int = 12, radius: float = 40.0):
+    """Signed depth of points q behind the surface wall_faces (oriented: normal points to the free side).
+    > 0 = behind the surface (inside the wall). Uses the exact closest point among the k nearest faces; the sign
+    comes from the normal of the face with the closest point. Points farther than `radius` count as 0."""
+    from scipy.spatial import cKDTree
+
+    a, b, c = x[wall_faces[:, 0]], x[wall_faces[:, 1]], x[wall_faces[:, 2]]
+    cen = (a + b + c) / 3
+    n = np.cross(b - a, c - a)
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+    k = min(k, len(wall_faces))
+    _, J = cKDTree(cen).query(q, k=k)
+    J = J.reshape(len(q), k)
+    best_d = np.full(len(q), np.inf)
+    best_s = np.zeros(len(q))
+    for col in range(k):
+        j = J[:, col]
+        cp = closest_on_triangles(q, a[j], b[j], c[j])
+        dv = q - cp
+        d = np.linalg.norm(dv, axis=1)
+        s = -np.einsum("ij,ij->i", dv, n[j])
+        upd = d < best_d - 1e-9
+        best_d[upd] = d[upd]
+        best_s[upd] = np.sign(s[upd]) * d[upd]
+    best_s[best_d > radius] = 0.0
+    return best_s

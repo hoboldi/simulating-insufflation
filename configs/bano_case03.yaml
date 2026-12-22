@@ -26,6 +26,19 @@ eval:
   end_margin_mm: 20         # [A] exclude surface points this close to a scan end (cut faces)
   # z_min_incl_pelvis_mm: set in docs/local (second evaluation range that includes the pelvic part of older meshes)
 
+# ---------------------------------------------------------------- stage 6: contact (separate bodies)
+contact:
+  tie_margin_mm: 10.0       # [A] viscera stay attached to the back wall within this distance of the kidneys
+  gap_mm: 1.0               # [A] initial gap: free viscera surface moved inward by this much
+  alarm_mm: 3.0             # [A] LocalMinDistance alarmDistance
+  contact_mm: 0.5           # [A] LocalMinDistance contactDistance
+  mu: 0.0                   # [A] frictionless (Bano gives no friction)
+  max_penetration_mm: 1.0   # task: pass if the viscera are less than 1 mm inside the wall
+  correction: uncoupled     # [A] UncoupledConstraintCorrection (compliance from the ODE integration factors):
+                            # LinearSolverConstraintCorrection (exact, with SparseLDL) did not finish one step in
+                            # 150 s on the synthetic torso (thousands of contacts); uncoupled: ~2.7 s per step
+  # collision models: wall side triangles, viscera side points (fewer contact pairs than triangle/line/point)
+
 # ---------------------------------------------------------------- stage 3: meshes
 mesh:
   coarse:

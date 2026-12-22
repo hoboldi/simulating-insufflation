@@ -74,6 +74,7 @@ def load_mesh(cfg, name, only_wall=False):
         pf = pf[:, ::-1]
     mesh = {"points": m["points"], "tets": m["tets"], "tet_label": m["tet_label"], "pressure_faces": pf,
             "free_wall": m["crack_free_wall"], "free_abdo": m["crack_free_abdo"],
+            "attached_wall": m.get("crack_attached_wall"),
             "fixed": S.fixed_strip(m["points"], m["surf_skin"], gdir, sc["fixed_strip_mm"]), "raw": m}
     return mesh
 
@@ -139,6 +140,10 @@ def main():
     ap.add_argument("--cg-iters", type=int, default=None)
     ap.add_argument("--settle", type=float, default=None)
     ap.add_argument("--fp-iters", type=int, default=None, help="fixed-point iterations of the gravity compensation")
+    ap.add_argument("--contact", action="store_true",
+                    help="stage 6: separate bodies (mesh variant contact) with frictionless Lagrangian contact")
+    ap.add_argument("--record-every", type=int, default=None)
+    ap.add_argument("--contact-correction", default=None, choices=["linear", "uncoupled"])
     ap.add_argument("--pressure-on-viscera", action="store_true",
                     help="DEVIATION from Bano: the gas pressure also acts on the free viscera side of the slit")
     ap.add_argument("--no-pressure-tangent", action="store_true",
@@ -174,11 +179,24 @@ def main():
         sc["cg_iterations"] = a.cg_iters
     if a.settle is not None:
         sc["settle_s"] = a.settle
+    if a.record_every:
+        sc["record_every"] = a.record_every
     if a.no_pressure_tangent:
         sc["pressure_tangent_stiffness"] = False
     if a.fp_iters is not None:
         sc["gravity_fixed_point_iters"] = a.fp_iters
     mesh = load_mesh(cfg, a.mesh, a.wall_only)
+    if a.contact:
+        cc = cfg["contact"]
+        shared = np.intersect1d(np.unique(mesh["free_wall"]), np.unique(mesh["free_abdo"]))
+        okw = ~np.isin(mesh["free_wall"], shared).any(1)
+        oka = ~np.isin(mesh["free_abdo"], shared).any(1)
+        mesh["contact"] = {"wall_faces": mesh["free_wall"][okw], "visc_faces": mesh["free_abdo"][oka],
+                           "alarm_mm": cc["alarm_mm"], "contact_mm": cc["contact_mm"], "mu": cc["mu"]}
+        sc["checks"]["max_penetration_mm"] = cc["max_penetration_mm"]
+        mesh["contact"]["correction"] = a.contact_correction or cc.get("correction", "linear")
+        log(f"contact: {int(okw.sum())} wall / {int(oka.sum())} viscera collision triangles "
+            f"({int((~okw).sum())} / {int((~oka).sum())} at shared rim nodes left out); {cc}")
     if a.pressure_on_viscera:
         # free_abdo is oriented outward of the viscera tets, like free_wall for the wall tets: same flip rule
         fa = mesh["free_abdo"]
@@ -195,7 +213,7 @@ def main():
     summary = {"name": name, "mesh": a.mesh, "wall_only": a.wall_only, "ramp_s": sc["ramp_s"],
                "linear_solver": sc.get("linear_solver", "cg"), "dt": sc["dt"], "steps": a.steps, "pressure_mmhg": p_mmhg, "materials": sc["materials"],
                "gravity": None if a.no_gravity else g.tolist(),
-               "pressure_on_viscera": a.pressure_on_viscera,
+               "pressure_on_viscera": a.pressure_on_viscera, "contact": a.contact,
                "pressure_tangent_stiffness": sc.get("pressure_tangent_stiffness", True), "fixed_nodes": int(len(mesh["fixed"])), "runs": {}}
     dur = a.duration or (sc["ramp_s"] + sc["settle_s"])
     rest, start = x_ct.copy(), x_ct.copy()
@@ -210,7 +228,7 @@ def main():
     elif use_g:
         # Bano: inverse gravity -> gravity-free rest shape; then refine by fixed-point iterations.
         # Own choice: the slit is closed during these steps (no contact in the tied model).
-        mc = closed_mesh(mesh) if len(mesh["free_abdo"]) else mesh
+        mc = closed_mesh(mesh) if (len(mesh["free_abdo"]) and not a.contact) else mesh
         r = S.run(mc, sc, rest=x_ct, start=x_ct, gravity_vec=-g, gravity_ramp=True, pressure_pa=0.0,
                   duration_s=dur, ramp_s=sc["ramp_s"], label="inverse gravity", log=log)
         summary["runs"]["inverse_gravity"] = {k: r[k] for k in ("status", "seconds", "checks")}
