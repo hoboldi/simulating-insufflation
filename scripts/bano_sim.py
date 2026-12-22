@@ -92,6 +92,7 @@ def closed_mesh(mesh):
     m["pressure_faces"] = np.zeros((0, 3), np.int64)
     m["free_wall"] = np.zeros((0, 3), np.int64)
     m["free_abdo"] = np.zeros((0, 3), np.int64)
+    m.pop("contact", None)  # no collision models on the closed mesh (the duplicates are fixed and in no tet)
     m["dup2orig"] = dup2orig
     return m
 
@@ -144,6 +145,8 @@ def main():
                     help="stage 6: separate bodies (mesh variant contact) with frictionless Lagrangian contact")
     ap.add_argument("--record-every", type=int, default=None)
     ap.add_argument("--contact-correction", default=None, choices=["linear", "uncoupled"])
+    ap.add_argument("--contact-alarm", type=float, default=None, help="override contact.alarm_mm")
+    ap.add_argument("--contact-dist", type=float, default=None, help="override contact.contact_mm")
     ap.add_argument("--pressure-on-viscera", action="store_true",
                     help="DEVIATION from Bano: the gas pressure also acts on the free viscera side of the slit")
     ap.add_argument("--no-pressure-tangent", action="store_true",
@@ -187,7 +190,11 @@ def main():
         sc["gravity_fixed_point_iters"] = a.fp_iters
     mesh = load_mesh(cfg, a.mesh, a.wall_only)
     if a.contact:
-        cc = cfg["contact"]
+        cc = dict(cfg["contact"])
+        if a.contact_alarm is not None:
+            cc["alarm_mm"] = a.contact_alarm
+        if a.contact_dist is not None:
+            cc["contact_mm"] = a.contact_dist
         shared = np.intersect1d(np.unique(mesh["free_wall"]), np.unique(mesh["free_abdo"]))
         okw = ~np.isin(mesh["free_wall"], shared).any(1)
         oka = ~np.isin(mesh["free_abdo"], shared).any(1)

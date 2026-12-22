@@ -211,8 +211,23 @@ C2 attempts on the synthetic torso (2026-12-22):
 2. per-node compliance 1/m: contact acts, but inverse gravity (viscera pushed to the front wall) failed at step 12:
    viscera 3.9 mm inside the wall at the diaphragm corner, 1 inverted viscera tet; the Gauss-Seidel solver needed
    up to 664 iterations.
-3. now: inverse gravity and gravity check with the cut closed (as in stage 4), contact from the insufflation step
+3. inverse gravity and gravity check with the cut closed (as in stage 4), contact from the insufflation step
    on (`contact.gravity_steps: closed`, a deviation: the gravity-free shape is computed with the viscera tied).
+   Result (job 98005, `synth_contact_full3`): the gravity check on the closed synthetic mesh does not come to rest
+   (speed grows from 6 to 60 mm/s at constant load after t = 1.2 s). This has nothing to do with contact (the
+   closed mesh has no contact; face pairing checked: 1.0 mm apart, no tet flips when closed). The synthetic torso
+   was never run with gravity before (stage 4 used it only for the pressure sign), and its pressure-only tied run
+   also did not pass (`synth_pressure`: 2 inverted tets). Insufflation then started from a moving state: 13
+   inverted viscera tets at step 1, 6.4 mm penetration.
+4. pressure only with contact (`synth_contact_p2`): stopped at step 16, 1 inverted tet, 4 nodes 1-3 mm inside
+   the wall. All failures (2-4) are at the two concave corners of the cavity on the back side (viscera against
+   diaphragm, z ~ 455, and against the caudal end, z ~ 50), never at the tied rim. The inverted tets have all four
+   nodes on the free viscera surface (flat surface tets, quality down to 0.03). Diagnosis: peak speed 157 mm/s x
+   dt 0.02 s = 3.1 mm per step, more than the 3 mm alarm distance, so contacts are found late; the uncoupled
+   correction then pushes single nodes back by mm, which flattens these tets.
+5. now: synthetic test without gravity (gravity steps are not a contact problem, see 3), slower load (ramp 3 s,
+   settle 2 s), alarm 6 mm (`synth_contact_p3`, local) and the same with dt 0.01 (job 98006, `synth_contact_p4`).
+   These are numerical settings, chosen without looking at any post CT.
 
 Contact solver notes: `GenericConstraintSolver` no longer exists in SOFA 26.06 (use `BlockGaussSeidelConstraintSolver`).
 `LinearSolverConstraintCorrection` with SparseLDL did not finish one step in 150 s (thousands of contacts: each needs
