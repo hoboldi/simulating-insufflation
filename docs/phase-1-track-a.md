@@ -185,6 +185,26 @@ the parent's MechanicalObject). Loads are ramped with a smooth step by a Python 
 - Outputs per run in `outputs/bano03/sim/<name>/`: `log.txt`, `checks.json`, `rest.npy` (gravity-free shape),
   `result.npz` (node positions per stage), `surfaces_start.npz` / `surfaces_final.npz` (for `bano_eval.py sim`).
 
+## Stage 6: contact (Bano's separate bodies), in progress since 2026-12-22
+
+Goal (main result): Bano as in the paper: separate bodies, frictionless contact (our assumption), 12 mmHg on the
+inner wall surface only. Pressure on the viscera (variant A) is run once more with contact at the end, as a variant.
+
+Plan and status (update after each step):
+
+| Step | What | Pass criterion | State |
+|---|---|---|---|
+| C0 | case coordinates out of the public config (`docs/local/bano_case03.local.yaml`, merged by `load_config`) | | done |
+| C1 | mesh with separate bodies from the r2 regions: conforming CGAL mesh, all wall/viscera interface nodes split, tets that share no face with their own body relabelled, viscera surface moved inward by a small gap; kidney area tied | volumes within 2 %, no inverted tets, no hanging tets, gap > 0 | open |
+| C2 | SOFA contact scene on the synthetic torso (FreeMotionAnimationLoop, Lagrangian frictionless contact) | viscera < 1 mm inside the wall, nothing inverted, at rest | open |
+| C3 | real pig: pressure on the inner wall, no gravity; then gravity (inverse + forward) with contact | same checks | open |
+| C4 | full run, evaluation, variant A with contact, viewer | | open |
+
+Assumptions for stage 6 [A]: frictionless contact; the abdominal viscera are attached to the back wall around the
+kidneys (kidneys from nnInteractive, attachment = interface within a margin of the kidneys), elsewhere free; the
+thoracic viscera stay tied to the chest wall and are separated from the diaphragm only if time allows (first runs:
+tied, a deviation from Bano). Stop rule: if contact is not stable after about a day of work, stop and report.
+
 ## Stage 5: evaluation, figures, viewer
 
 - Two evaluation ranges: the main one starts at the caudal end of the current abdominal block (the pelvic limit);
