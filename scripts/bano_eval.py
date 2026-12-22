@@ -1,0 +1,168 @@
+"""Stage 2 driver (uv env): registration, ground-truth surfaces, baseline and simulation evaluation.
+
+    .venv/bin/python scripts/bano_eval.py register      # post -> pre on spine + pelvis, overlay PNG
+    .venv/bin/python scripts/bano_eval.py surfaces      # GT (post, registered) + pre baseline surfaces
+    .venv/bin/python scripts/bano_eval.py baseline      # "do nothing": pre surfaces vs GT
+    .venv/bin/python scripts/bano_eval.py sim --surfaces outputs/bano03/sim/<run>/surfaces.npz --name <run>
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+from scipy import ndimage
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from insufflation import quick_eval as Q  # noqa: E402
+from insufflation import regions as R  # noqa: E402
+from insufflation.bano import ABDO, THORAX, Grid, load_config, load_work, out_dir, save_json, sub  # noqa: E402
+
+
+def roi(cfg):
+    """z-range (LPS S, mm) to evaluate: from the caudal end of the pre abdominal block to the cranial end of the
+    thoracic block, minus end_margin at the scan ends of both scans."""
+    z = np.load(out_dir(cfg) / "regions" / "labels_pre.npz")
+    g = Grid(z["shape"], z["spacing"], z["origin"])
+    lab = z["labels"]
+    ka = np.nonzero((lab == ABDO).any((0, 1)))[0]
+    kt = np.nonzero((lab == THORAX).any((0, 1)))[0]
+    z0, z1 = g.to_lps([0, 0, ka.min()])[2], g.to_lps([0, 0, kt.max()])[2]
+    m = cfg["eval"]["end_margin_mm"]
+    reg = json.loads((out_dir(cfg) / "eval" / "registration.json").read_text())
+    ends = reg["scan_z_pre"] + reg["scan_z_post_in_pre"]
+    lo, hi = max(z0, min(ends) + m), min(z1, max(ends) - m)
+    lo = max(lo, reg["scan_z_pre"][0] + m, reg["scan_z_post_in_pre"][0] + m)
+    hi = min(hi, reg["scan_z_pre"][1] - m, reg["scan_z_post_in_pre"][1] - m)
+    return float(lo), float(hi)
+
+
+def cmd_register(cfg, a):
+    ec = cfg["eval"]
+    pre, post = load_work(cfg, "pre"), load_work(cfg, "post")
+    lab = np.load(out_dir(cfg) / "regions" / "labels_pre.npz")["labels"]
+    ka = np.nonzero((lab == ABDO).any((0, 1)))[0].min()
+    zmin = pre["grid"].to_lps([0, 0, ka])[2]
+    zr = (zmin - 80.0, zmin + 40.0)  # pelvis z-range (assumption; same LPS range in post, frames nearly coincide)
+    pp = Q.bone_points(pre["ct"], pre["body"], pre["grid"], ec["reg_bone_hu"], ec["reg_spine_halfwidth_mm"], zr)
+    qp = Q.bone_points(post["ct"], post["body"], post["grid"], ec["reg_bone_hu"], ec["reg_spine_halfwidth_mm"], zr)
+    init = np.eye(4)
+    t, st = Q.icp(qp, pp, trim=ec["reg_trim"])
+    gpost = post["grid"]
+    zpost = [gpost.to_lps([0, 0, 0])[2], gpost.to_lps([0, 0, gpost.shape[2] - 1])[2]]
+    zpost_in_pre = sorted(Q.apply(t, np.array([[0, 0, zpost[0]], [0, 0, zpost[1]]]))[:, 2].tolist())
+    gpre = pre["grid"]
+    res = {"T_post_to_pre": t, "icp": st, "pelvis_z_range": zr, "n_pre_points": len(pp), "n_post_points": len(qp),
+           "translation_mm": t[:3, 3], "rotation_deg": float(np.degrees(np.arccos(np.clip((np.trace(t[:3, :3]) - 1) / 2, -1, 1)))),
+           "scan_z_pre": [gpre.to_lps([0, 0, 0])[2], gpre.to_lps([0, 0, gpre.shape[2] - 1])[2]],
+           "scan_z_post_in_pre": zpost_in_pre}
+    # residual on ALL bone (incl. ribs) for information: ribs are expected to move
+    allpre = gpre.to_lps(np.argwhere((pre["ct"] > ec["reg_bone_hu"]) & pre["body"]))
+    allpost = gpost.to_lps(np.argwhere((post["ct"] > ec["reg_bone_hu"]) & post["body"]))
+    from scipy.spatial import cKDTree
+    d = cKDTree(allpre).query(Q.apply(t, allpost[::4]))[0]
+    res["all_bone_residual_mm"] = {"median": float(np.median(d)), "p90": float(np.percentile(d, 90))}
+    d0 = cKDTree(pp).query(qp)[0]
+    res["spine_pelvis_before_mm"] = {"median": float(np.median(d0)), "mean": float(d0.mean())}
+    save_json(sub(cfg, "eval", "registration.json"), res)
+    print(json.dumps({k: v for k, v in res.items() if k != "T_post_to_pre"}, indent=1, default=str))
+    # overlay: post resampled into the pre work grid
+    tinv = np.linalg.inv(t)
+    idx = np.indices(gpre.shape, dtype=np.float32).reshape(3, -1).T
+    pts = Q.apply(tinv, gpre.to_lps(idx))
+    pidx = gpost.to_index(pts).T
+    post_in_pre = ndimage.map_coordinates(post["ct"].astype(np.float32), pidx, order=1, cval=-1024).reshape(gpre.shape)
+    np.save(sub(cfg, "eval", "post_ct_in_pre_work.npy"), post_in_pre.astype(np.int16))
+    bone_post = post_in_pre > ec["reg_bone_hu"]
+    bone_pre = (pre["ct"] > ec["reg_bone_hu"]) & pre["body"]
+    R.render_overlays(pre["ct"], gpre, {"pre bone": (bone_pre, (255, 60, 60)), "post bone (registered)": (bone_post, (60, 255, 255))},
+                      sub(cfg, "png", "registration.png"), f"registration post->pre on spine+pelvis: residual median {st['median_mm']:.2f} mm",
+                      n_slices=6, extent=(np.zeros(3, int), np.array(gpre.shape) - 1))
+
+
+def cmd_surfaces(cfg, a):
+    reg = json.loads((out_dir(cfg) / "eval" / "registration.json").read_text())
+    t = np.asarray(reg["T_post_to_pre"])
+    pz = np.load(out_dir(cfg) / "regions" / "post_eval.npz")
+    gpost = Grid(pz["shape"], pz["spacing"], pz["origin"])
+    gt = {}
+    for name, key in (("skin", "body"), ("inner_wall", "cavity"), ("abdominal_viscera", "abdo")):
+        v, f = Q.mask_surface(pz[key], gpost)
+        gt[name] = (Q.apply(t, v), f)
+    lz = np.load(out_dir(cfg) / "regions" / "labels_pre.npz")
+    g = Grid(lz["shape"], lz["spacing"], lz["origin"])
+    lab = lz["labels"]
+    pre = {"skin": Q.mask_surface(lab > 0, g), "inner_wall": Q.mask_surface(lab == ABDO, g),
+           "abdominal_viscera": Q.mask_surface(lab == ABDO, g)}
+    for nm, d in (("gt_surfaces", gt), ("pre_surfaces", pre)):
+        np.savez_compressed(sub(cfg, "eval", f"{nm}.npz"), **{f"{k}_v": v for k, (v, f) in d.items()},
+                            **{f"{k}_f": f for k, (v, f) in d.items()})
+    info = {"gt_gas_ml": float(pz["gas"].sum() * np.prod(gpost.spacing) / 1000),
+            "gt_cavity_ml": Q.closed_volume_ml(*gt["inner_wall"]), "gt_viscera_ml": Q.closed_volume_ml(*gt["abdominal_viscera"]),
+            "pre_cavity_ml": Q.closed_volume_ml(*pre["inner_wall"])}
+    save_json(sub(cfg, "eval", "surfaces.json"), info)
+    print(info)
+
+
+def load_surfaces(path):
+    z = np.load(path)
+    return {k[:-2]: (z[k], z[k[:-2] + "_f"]) for k in z.files if k.endswith("_v")}
+
+
+def evaluate(cfg, sim: dict, name: str) -> dict:
+    gt = load_surfaces(out_dir(cfg) / "eval" / "gt_surfaces.npz")
+    pre = load_surfaces(out_dir(cfg) / "eval" / "pre_surfaces.npz")
+    zr = roi(cfg)
+    res = {"name": name, "z_range": zr, "metric": Q.compare(sim, gt, zr)}
+    # gas volume = cavity volume - viscera volume (closed surfaces)
+    res["gas_ml"] = Q.closed_volume_ml(*sim["inner_wall"]) - Q.closed_volume_ml(*sim["abdominal_viscera"])
+    res["gt_gas_ml"] = Q.closed_volume_ml(*gt["inner_wall"]) - Q.closed_volume_ml(*gt["abdominal_viscera"])
+    mid_x = float(np.median(pre["skin"][0][:, 0]))
+    lab = np.load(out_dir(cfg) / "regions" / "labels_pre.npz")
+    ga = Grid(lab["shape"], lab["spacing"], lab["origin"])
+    ka = np.nonzero((lab["labels"] == ABDO).any((0, 1)))[0]
+    za = (max(zr[0], ga.to_lps([0, 0, ka.min()])[2]), min(zr[1], ga.to_lps([0, 0, ka.max()])[2]))
+    y_pre = Q.front_lift(pre["skin"][0], mid_x, za)
+    y_gt = Q.front_lift(gt["skin"][0], mid_x, za)
+    y_sim = Q.front_lift(sim["skin"][0], mid_x, za)
+    res["front_lift_mm"] = {"gt_mean": float(np.nanmean(y_pre - y_gt)), "gt_max": float(np.nanmax(y_pre - y_gt)),
+                            "sim_mean": float(np.nanmean(y_pre - y_sim)), "sim_max": float(np.nanmax(y_pre - y_sim)),
+                            "z_range": za, "profile_pre": y_pre, "profile_gt": y_gt, "profile_sim": y_sim}
+    save_json(sub(cfg, "eval", f"result_{name}.json"), res)
+    return res
+
+
+def print_table(res):
+    print(f"== {res['name']}  (z {res['z_range'][0]:.0f}..{res['z_range'][1]:.0f} mm)")
+    for s, d in res["metric"].items():
+        f, r = d["sim_to_gt"], d["gt_to_sim"]
+        print(f"  {s:18s} sim->gt {f['mean']:6.1f} ± {f['sd']:5.1f}  Q1-3 {f['q1']:5.1f} {f['q2']:5.1f} {f['q3']:5.1f}  max {f['max']:6.1f} | gt->sim {r['mean']:6.1f} ± {r['sd']:5.1f}")
+    fl = res["front_lift_mm"]
+    print(f"  gas {res['gas_ml']:.0f} mL (real {res['gt_gas_ml']:.0f}); front lift mean {fl['sim_mean']:.1f} max {fl['sim_max']:.1f} mm (real {fl['gt_mean']:.1f} / {fl['gt_max']:.1f})")
+
+
+def cmd_baseline(cfg, a):
+    pre = load_surfaces(out_dir(cfg) / "eval" / "pre_surfaces.npz")
+    print_table(evaluate(cfg, pre, "baseline_pre"))
+
+
+def cmd_sim(cfg, a):
+    print_table(evaluate(cfg, load_surfaces(a.surfaces), a.name))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd")
+    ap.add_argument("--config", default=None)
+    ap.add_argument("--surfaces")
+    ap.add_argument("--name", default="sim")
+    a = ap.parse_args()
+    cfg = load_config(a.config)
+    {"register": cmd_register, "surfaces": cmd_surfaces, "baseline": cmd_baseline, "sim": cmd_sim}[a.cmd](cfg, a)
+
+
+if __name__ == "__main__":
+    main()

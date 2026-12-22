@@ -66,7 +66,25 @@ See `scripts/bano_all.sh` (added at the end of the chain).
 |---|---|
 | 0 cache | done |
 | 1 regions | done for pre (all checks pass) and post (evaluation masks) |
-| 2 evaluation | open |
+| 2 evaluation | done: registration, metric, baseline (`insufflation/quick_eval.py`, `scripts/bano_eval.py`) |
 | 3 meshes | open |
 | 4 simulation | open |
 | 5 viewer, report | open |
+
+## Stage 2: quick evaluation (`insufflation/quick_eval.py`, `scripts/bano_eval.py`)
+
+Kept small so track B's evaluation can replace it.
+- `register`: rigid post -> pre, trimmed point-to-point ICP (90 % closest pairs) on bone (HU > 200) of the spine
+  (posterior half, within 30 mm of the body midline) and the pelvis (posterior half, within 90 mm of the midline,
+  z from 80 mm below to 40 mm above the caudal end of the abdominal block). Skin, ribs and front wall are not used.
+  Reports residuals and writes an overlay PNG.
+- `surfaces`: ground truth = marching cubes of the post masks (body, abdominal cavity, viscera), moved into the pre
+  frame. Baseline = the same surfaces from the pre regions (inner wall = viscera surface in pre, no gas).
+- Metric (Bano): per simulated vertex, distance to the closest point of a dense GT point cloud (vertices + 1 sample
+  per mm²); mean, SD, quartiles. Reverse direction as an extra. Only vertices inside the evaluation z-range count
+  (caudal end of the abdominal block to the cranial end of the thoracic block, 20 mm away from either scan end), so
+  cut faces and legs/head are excluded.
+- Gas volume = volume(inner wall surface) − volume(viscera surface). Front lift = most anterior skin point near the
+  midline (±20 mm), per z-bin over the abdominal block, pre minus result.
+- `baseline` evaluates the unchanged pre surfaces ("do nothing"); `sim` evaluates a simulated `surfaces.npz`
+  (keys `<name>_v`, `<name>_f` for skin, inner_wall, abdominal_viscera, pre LPS mm).
