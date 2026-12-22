@@ -147,6 +147,8 @@ def main():
     ap.add_argument("--contact-correction", default=None, choices=["linear", "uncoupled"])
     ap.add_argument("--contact-alarm", type=float, default=None, help="override contact.alarm_mm")
     ap.add_argument("--contact-dist", type=float, default=None, help="override contact.contact_mm")
+    ap.add_argument("--transient-inverted", type=int, default=None,
+                    help="do not abort on up to this many inverted tets during the run (checked again at the end)")
     ap.add_argument("--pressure-on-viscera", action="store_true",
                     help="DEVIATION from Bano: the gas pressure also acts on the free viscera side of the slit")
     ap.add_argument("--no-pressure-tangent", action="store_true",
@@ -184,6 +186,8 @@ def main():
         sc["settle_s"] = a.settle
     if a.record_every:
         sc["record_every"] = a.record_every
+    if a.transient_inverted is not None:
+        sc["max_transient_inverted"] = a.transient_inverted
     if a.no_pressure_tangent:
         sc["pressure_tangent_stiffness"] = False
     if a.fp_iters is not None:

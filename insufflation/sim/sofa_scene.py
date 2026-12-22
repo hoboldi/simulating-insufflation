@@ -184,8 +184,14 @@ def run(mesh: dict, cfg_sim: dict, *, rest: np.ndarray, start: np.ndarray, gravi
                     extra = f" (no solver stats: {e})"
             log(f"[{label}] t={t:.2f}s load={s:.2f} max_disp={d['max_disp']:.1f}mm max_speed={d['max_speed']:.1f}mm/s inverted={inverted} ({time.time() - t_wall:.0f}s){extra}")
         if inverted:
-            status = f"{inverted} inverted tets at step {step}"
-            break
+            # abort at once, unless transient inversions are allowed (contact runs: the pass criteria are for the
+            # final state); then abort only above max_transient_inverted
+            lim_inv = int(cfg_sim.get("max_transient_inverted", 0))
+            if inverted > lim_inv:
+                status = f"{inverted} inverted tets at step {step}"
+                break
+            if not diag[-2:-1] or diag[-2]["inverted"] == 0:
+                log(f"[{label}] step {step}: {inverted} inverted tets (transient allowed up to {lim_inv})")
         if d["max_disp"] > cfg_sim["checks"]["max_disp_mm"]:
             status = f"displacement {d['max_disp']:.0f} mm > limit at step {step}"
             break
@@ -237,7 +243,13 @@ def checks(mesh, rest, start, x, v, cfg_sim, status) -> dict:
         if mesh.get("attached_wall") is not None and len(mesh["attached_wall"]):
             ref = np.vstack([ref, mesh["attached_wall"]])  # closed inner wall surface: no open edges near the tie
         depth = penetration_depth(x, ref, x[an])
-        pen = np.maximum(depth, 0.0)
+        # The sign of the closest-point test is unreliable next to ridges of the wall surface (false positives up
+        # to the gap width in the meshes). A node counts as inside only if it lies in a wall-side tet; its depth
+        # is then the distance to the inner wall surface.
+        from insufflation.contact_mesh import body_of, points_in_tets
+        inside = points_in_tets(x, mesh["tets"][body_of(mesh["tet_label"]) == 0], x[an])
+        pen = np.where(inside, np.abs(depth), 0.0)
+        out["viscera_penetration_signed_test_max"] = float(np.maximum(depth, 0.0).max())
         out["viscera_penetration_mm"] = {"max": float(pen.max()), "p99": float(np.percentile(pen, 99)),
                                          "n_over_1mm": int((pen > 1.0).sum()), "n_over_2mm": int((pen > 2.0).sum())}
         lim = float(c.get("max_penetration_mm", 10.0))

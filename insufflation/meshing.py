@@ -291,15 +291,22 @@ def build_mesh(vol: np.ndarray, origin, voxel_mm: float, params: dict, log_path:
     elif variant == "contact":  # stage 6: separate bodies (see insufflation/contact_mesh.py)
         from insufflation import contact_mesh as C
 
-        lab, n_relab = C.relabel_islands(tets, lab)
+        n_relab, n_spike = 0, 0
+        for _ in range(10):  # islands and spikes until neither changes anything
+            lab, a1 = C.relabel_islands(tets, lab)
+            lab, a2 = C.relabel_spikes(pts, tets, lab)
+            n_relab, n_spike = n_relab + a1, n_spike + a2
+            if a1 == 0 and a2 == 0:
+                break
         tied_fn = params["_tied_fn"](pts, tets, lab)
         pts, tets, crack, crack_faces = C.crack_contact(pts, tets, lab, tied_fn)
         crack["relabelled_tets"] = n_relab
+        crack["spike_tets"] = n_spike
         keep = np.intersect1d(np.unique(crack_faces["free_abdo"]),
                               np.unique(np.concatenate([crack_faces["attached_abdo"].ravel(),
                                                         crack_faces["free_wall"].ravel()])))
         pts, gap_info = C.inward_gap(pts, tets, crack_faces["free_abdo"], float(params.get("contact_gap_mm", 1.0)),
-                                     keep_nodes=keep)
+                                     keep_nodes=keep, wall_tets=tets[C.body_of(lab) == 0])
         crack["gap"] = gap_info
         crack["hanging_tets"] = int(len(C.hanging_tets(tets)))
     f, owner, other = boundary_and_interfaces(tets, lab)

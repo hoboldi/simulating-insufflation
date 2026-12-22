@@ -195,7 +195,7 @@ Plan and status (update after each step):
 | Step | What | Pass criterion | State |
 |---|---|---|---|
 | C0 | case coordinates out of the public config (`docs/local/bano_case03.local.yaml`, merged by `load_config`) | | done |
-| C1 | mesh with separate bodies (`bano_mesh.py --variant contact`): conforming CGAL mesh of the r2 regions; pieces of a body joined only by an edge/node relabelled (`contact_mesh.relabel_islands`); all abdominal-viscera interface nodes split except the area around the kidneys (`crack_contact`); free viscera surface moved 1 mm inward (`inward_gap`) | volumes within 2 % (the 1 mm gap costs ~3 % of the viscera volume), no inverted tets, no hanging tets | done: synthetic and real (`contact_coarse_smooth2`) |
+| C1 | mesh with separate bodies (`bano_mesh.py --variant contact`): conforming CGAL mesh of the r2 regions; pieces of a body joined only by an edge/node relabelled (`contact_mesh.relabel_islands`); all abdominal-viscera interface nodes split except the area around the kidneys (`crack_contact`); spikes relabelled (`relabel_spikes`, see attempt 6); free viscera surface moved 1 mm inward (`inward_gap`), no node inside the wall | volumes within 2 % (the 1 mm gap costs ~3 % of the viscera volume), no inverted tets, no hanging tets | done: synthetic and real (`contact_coarse_smooth2`) |
 | C2 | SOFA contact on the synthetic torso (`bano_sim.py --contact`): FreeMotionAnimationLoop, BlockGaussSeidelConstraintSolver, LocalMinDistance (alarm 3 mm, contact 0.5 mm), FrictionContactConstraint mu=0, triangle/line/point models on both sides, UncoupledConstraintCorrection with compliance 1/m per node | viscera < 1 mm inside the wall, nothing inverted, at rest | running |
 | C3 | real pig: same, gravity (inverse + forward) and 12 mmHg on the free inner wall | same checks | open |
 | C4 | evaluation, variant A with contact, viewer | | open |
@@ -225,9 +225,24 @@ C2 attempts on the synthetic torso (2026-12-22):
    nodes on the free viscera surface (flat surface tets, quality down to 0.03). Diagnosis: peak speed 157 mm/s x
    dt 0.02 s = 3.1 mm per step, more than the 3 mm alarm distance, so contacts are found late; the uncoupled
    correction then pushes single nodes back by mm, which flattens these tets.
-5. now: synthetic test without gravity (gravity steps are not a contact problem, see 3), slower load (ramp 3 s,
-   settle 2 s), alarm 6 mm (`synth_contact_p3`, local) and the same with dt 0.01 (job 98006, `synth_contact_p4`).
-   These are numerical settings, chosen without looking at any post CT.
+5. synthetic test without gravity (gravity steps are not a contact problem, see 3), slower load (ramp 3 s,
+   settle 2 s), alarm 6 mm (`synth_contact_p3`, local) and the same with dt 0.01 (job 98006, `synth_contact_p4`):
+   both failed the same way (1 inverted tet, 2.3 mm). So the step size was not the cause.
+6. Real cause, found with an exact point-in-tet test: **the mesh started with viscera nodes inside the wall**
+   (synthetic: 11 nodes, up to 0.93 mm; real pig: 120 nodes). Where wall, diaphragm and thorax meet, single
+   viscera tets poked into the corner; their faces point in opposite directions, the vertex normal is meaningless
+   and the 1 mm gap move put the node into the wall. Such nodes start behind a wall triangle and are never
+   picked up as contacts. Fix (`contact_mesh.relabel_spikes`, mesh rebuilt, old meshes kept as `*_v1`): tets
+   with 3-4 faces on the other body, and viscera tets at folded surface nodes, take the label of the other side
+   (synthetic: 33 tets, real: 361 tets; real diaphragm volume error -8.7 % -> -3.2 %, split skin nodes 57 -> 21);
+   `inward_gap` also refuses moves that end inside a wall tet. Now no node starts inside the wall (both meshes).
+   The run check now counts a node as inside only if it lies in a wall-side tet (the signed closest-point test
+   gave false positives up to the gap width next to ridges).
+7. `synth_contact_p5` (fixed mesh, default settings): got to load 0.65 (cavity 18.4 -> 30 L), then 1 inverted
+   flat surface tet (quality 0.10) and one node 1.2 mm inside, again at the back corner between viscera and
+   diaphragm. The uncoupled correction moves single nodes, which can flatten such tets for a step.
+8. now: `synth_contact_p7`, same, but a few transient inversions do not abort the run
+   (`--transient-inverted 20`); the pass criteria are checked on the final state.
 
 Contact solver notes: `GenericConstraintSolver` no longer exists in SOFA 26.06 (use `BlockGaussSeidelConstraintSolver`).
 `LinearSolverConstraintCorrection` with SparseLDL did not finish one step in 150 s (thousands of contacts: each needs

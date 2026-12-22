@@ -9,8 +9,13 @@ coarse resolution, see the stage 3 notes). Then:
 2. crack_contact: every node on the abdominal-viscera / (wall, diaphragm, thoracic viscera) interface is
    duplicated for the viscera side, except the "tied" nodes (the area around the kidneys, assumption: the
    retroperitoneal organs are attached to the back wall). Rim nodes between tied and free faces stay shared.
+   relabel_spikes: tets that poke into the other body (3-4 faces on the interface) or form a fold of the
+   viscera surface (two interface faces at one node facing opposite ways, at most 2 viscera tets at that node)
+   take the label of the other side. Found in the synthetic torso where wall, diaphragm and thorax meet: a single
+   viscera tet in that corner, its vertex normal is meaningless and the gap move put the node inside the wall.
 3. inward_gap: free viscera surface nodes move inward by gap_mm (along the vertex normal), so the bodies start
-   with a small gap and the contact solver does not see a contact of zero distance everywhere.
+   with a small gap and the contact solver does not see a contact of zero distance everywhere. A move that would
+   invert a tet or end inside a wall-side tet is halved, then dropped (that node starts with zero gap).
 
 The output face sets use the names of the tied variant (free_wall, free_abdo, attached_wall, attached_abdo), so
 the SOFA driver, the surfaces and the evaluation work unchanged. The thoracic viscera stay tied to the chest wall
@@ -85,6 +90,94 @@ def relabel_islands(tets, lab, max_iter: int = 20):
     return lab, changed_total
 
 
+def relabel_spikes(pts, tets, lab, fold_dot: float = -0.3, max_iter: int = 20):
+    """Relabel tets that poke into the other body and thin folds of the viscera surface (see module docstring).
+    Returns lab, number of changed tets."""
+    lab = lab.copy()
+    total = 0
+    for _ in range(max_iter):
+        f, owner, other = face_adjacency(tets)
+        body = body_of(lab)
+        inner = other >= 0
+        cross = np.zeros(len(f), bool)
+        cross[inner] = body[owner[inner]] != body[other[inner]]
+        n_cross = np.bincount(owner[cross], minlength=len(tets))
+        move = set(np.nonzero(n_cross >= 3)[0].tolist())
+        # folds: interface faces seen from the viscera tet, per node
+        vf = cross & (body[owner] == 1)
+        F = f[vf]
+        if len(F):
+            nrm = np.cross(pts[F[:, 1]] - pts[F[:, 0]], pts[F[:, 2]] - pts[F[:, 0]])
+            nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
+            node = F.ravel()
+            fid = np.repeat(np.arange(len(F)), 3)
+            order = np.argsort(node, kind="stable")
+            node, fid = node[order], fid[order]
+            starts = np.r_[0, np.nonzero(np.diff(node))[0] + 1, len(node)]
+            visc = np.nonzero(body == 1)[0]
+            vt_of_node = {}
+            for k in range(len(starts) - 1):
+                ids = fid[starts[k]:starts[k + 1]]
+                if len(ids) < 2:
+                    continue
+                d = nrm[ids] @ nrm[ids].T
+                if d.min() < fold_dot:
+                    nd = node[starts[k]]
+                    if not vt_of_node:
+                        vt_of_node = _tets_of_nodes(tets[visc], visc)
+                    vt = vt_of_node.get(int(nd), [])
+                    if len(vt) <= 2:
+                        move.update(vt)
+        if not move:
+            break
+        new = lab.copy()
+        for t in move:
+            nb = other[owner == t]
+            nb = nb[nb >= 0]
+            nb = nb[body[nb] != body[t]]
+            if len(nb):
+                vals, cnt = np.unique(lab[nb], return_counts=True)
+                new[t] = vals[np.argmax(cnt)]
+        changed = int((new != lab).sum())
+        lab = new
+        total += changed
+        if changed == 0:
+            break
+    return lab, total
+
+
+def _tets_of_nodes(t, ids):
+    out = {}
+    for row, tid in zip(t, ids):
+        for n in row:
+            out.setdefault(int(n), []).append(int(tid))
+    return out
+
+
+def points_in_tets(x, tets, q):
+    """Boolean per query point: inside any of tets (positions x)."""
+    T = x[tets]
+    c = T.mean(1)
+    r = np.linalg.norm(T - c[:, None], axis=2).max(1)
+    tree = cKDTree(c)
+    rmax = float(r.max()) if len(r) else 0.0
+    hit = np.zeros(len(q), bool)
+    for i, cand in enumerate(tree.query_ball_point(q, rmax)):
+        for j in cand:
+            if np.linalg.norm(q[i] - c[j]) > r[j]:
+                continue
+            a = T[j, 0]
+            M = (T[j, 1:] - a).T
+            try:
+                lam = np.linalg.solve(M, q[i] - a)
+            except np.linalg.LinAlgError:
+                continue
+            if lam.min() >= -1e-9 and lam.sum() <= 1 + 1e-9:
+                hit[i] = True
+                break
+    return hit
+
+
 def crack_contact(pts, tets, lab, tied_point_fn, rim_shared: bool = True):
     """Split the abdominal viscera from everything else, except where tied_point_fn(points) is True.
     Returns pts2, tets2, info, faces (same keys as meshing.crack_tied)."""
@@ -130,9 +223,10 @@ def tet_volumes(p, t):
     return np.einsum("ij,ij->i", np.cross(b - a, c - a), d - a) / 6.0
 
 
-def inward_gap(pts, tets, visc_faces, gap_mm: float, keep_nodes=()):
+def inward_gap(pts, tets, visc_faces, gap_mm: float, keep_nodes=(), wall_tets=None):
     """Move the nodes of visc_faces (outward of the viscera) inward by gap_mm along the area-weighted vertex normal.
-    keep_nodes (rim / tied nodes) do not move. Nodes whose move would invert a tet move by half, then not at all."""
+    keep_nodes (rim / tied nodes) do not move. Nodes whose move would invert a tet or end inside one of wall_tets
+    move by half, then not at all."""
     pts = pts.copy()
     nodes = np.setdiff1d(np.unique(visc_faces), np.asarray(keep_nodes, int))
     n = np.zeros_like(pts)
@@ -142,17 +236,25 @@ def inward_gap(pts, tets, visc_faces, gap_mm: float, keep_nodes=()):
     nn = n[nodes] / np.maximum(np.linalg.norm(n[nodes], axis=1, keepdims=True), 1e-12)
     v0 = tet_volumes(pts, tets)
     scale = np.ones(len(nodes))
-    for _ in range(3):
+    n_inside = 0
+    for _ in range(4):
         trial = pts.copy()
         trial[nodes] -= gap_mm * scale[:, None] * nn
         bad_t = np.nonzero(np.sign(tet_volumes(trial, tets)) != np.sign(v0))[0]
-        if len(bad_t) == 0:
-            return trial, {"gap_mm": gap_mm, "moved_nodes": int(len(nodes)), "reduced_nodes": int((scale < 1).sum())}
         bad_n = np.isin(nodes, np.unique(tets[bad_t]))
-        scale[bad_n] *= 0.5 if scale[bad_n].min() > 0.5 else 0.0
+        if wall_tets is not None and len(wall_tets):
+            mv = scale > 0
+            ins = np.zeros(len(nodes), bool)
+            ins[mv] = points_in_tets(trial, wall_tets, trial[nodes[mv]])
+            n_inside = int(ins.sum())
+            bad_n |= ins
+        if not bad_n.any():
+            break
+        scale[bad_n] = np.where(scale[bad_n] > 0.5, 0.5, 0.0)
     trial = pts.copy()
     trial[nodes] -= gap_mm * scale[:, None] * nn
-    return trial, {"gap_mm": gap_mm, "moved_nodes": int(len(nodes)), "reduced_nodes": int((scale < 1).sum())}
+    return trial, {"gap_mm": gap_mm, "moved_nodes": int(len(nodes)), "reduced_nodes": int((scale < 1).sum()),
+                   "zero_gap_nodes": int((scale == 0).sum()), "inside_wall_last_try": n_inside}
 
 
 def hanging_tets(tets):
