@@ -271,6 +271,15 @@ C2 attempts on the synthetic torso (2026-12-22):
     (`contact.lmd_filter: false`, models triangle + point, alarm 2 mm, `transient_inverted: 20`).
     Limits of this test: no gravity (see 3) and a stiffer synthetic wall (see 8-9); 0.96 mm is close to the limit.
 
+**How to resume stage 6 (state 2026-12-22 22:40):** job 98019 (`slurm/bano_contact_chain.sbatch`, log
+`outputs/bano03/logs/contact-98019.out`) runs C3 (`full_contact`: mesh `contact_coarse_smooth2`, inverse gravity
+and gravity check with the cut closed, fixed point 1 iteration, then 12 mmHg on the free inner wall with contact
+and gravity), its evaluation, C4 variant A (`full_contact_pvisc`, reuses the gravity state), figures and viewer
+files. Check `outputs/bano03/sim/full_contact/checks.json` (pass: 0 inverted, at rest, < 1 mm inside). If it
+passed: put the table (do nothing / `full_contact` / `full_contact_pvisc`, from `outputs/bano03/eval/*.json`) into the
+local report and restart the viewer (`.venv/bin/python -m insufflation.bano_viewer --port 8082`). If it failed:
+`scripts/`-free diagnosis as for C2 (where are the inverted tets / inside nodes: label, distance to the tied rim).
+
 Contact solver notes: `GenericConstraintSolver` no longer exists in SOFA 26.06 (use `BlockGaussSeidelConstraintSolver`).
 `LinearSolverConstraintCorrection` with SparseLDL did not finish one step in 150 s (thousands of contacts: each needs
 a solve); `UncoupledConstraintCorrection` runs at ~3 s per step. The penetration check is now exact (closest point
