@@ -27,9 +27,24 @@ REGION_COLORS = {  # RGB
 }
 
 
+def _merge(a: dict, b: dict) -> dict:
+    for k, v in b.items():
+        a[k] = _merge(a.get(k, {}), v) if isinstance(v, dict) and isinstance(a.get(k), dict) else v
+    return a
+
+
 def load_config(path: str | Path | None = None) -> dict:
-    cfg = yaml.safe_load(Path(path or DEFAULT_CONFIG).read_text())
-    cfg["_path"] = str(path or DEFAULT_CONFIG)
+    """Load the config and merge the case's local values from docs/local/<name>.local.yaml (gitignored; holds
+    coordinates read from the scans, e.g. the pelvic limit, which do not go into the public repo)."""
+    path = Path(path or DEFAULT_CONFIG)
+    cfg = yaml.safe_load(path.read_text())
+    local = REPO_ROOT / "docs" / "local" / f"{path.stem}.local.yaml"
+    if local.is_file():
+        _merge(cfg, yaml.safe_load(local.read_text()) or {})
+        cfg["_local"] = str(local)
+    else:
+        print(f"note: no local config {local} (pelvic limit and other case coordinates not set)")
+    cfg["_path"] = str(path)
     return cfg
 
 
