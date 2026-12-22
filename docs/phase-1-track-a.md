@@ -80,7 +80,18 @@ refuses ports 8080/8081).
 | 2 evaluation | done: registration, metric, baseline (`insufflation/quick_eval.py`, `scripts/bano_eval.py`) |
 | 3 meshes | done (tied variant; main mesh `coarse_smooth2`) |
 | 4 simulation | done with the tied fallback (no contact); runs and checks in the local report |
-| 5 sensitivity, viewer, report | see the local report |
+| 5 sensitivity, viewer, report | done (pressure, viscera E, wall ν, mesh); results in the local report |
+
+Open (in order of use): contact between viscera and wall (Bano's actual setup; the tied fallback lets the viscera
+reach into the wall and keeps them from sinking), a load on the viscera, a finer mesh with a preconditioned
+iterative solver, the pre/post segmentation mismatch at the pelvis.
+
+Resume: everything is in `outputs/bano03/` and can be rebuilt with `scripts/bano_all.sh --skip-seg`. The last Slurm
+jobs were 97991 (main run) and 97993–97996 (sensitivity); all finished, none to clean up.
+
+Evaluation fixes (2026-12-22): the skin of a tied mesh is the largest component of the outer boundary (small
+crack remnants inside the body were counted as skin before); front lift is measured on dense face samples and
+against the run's own start surface.
 
 ## Stage 2: quick evaluation (`insufflation/quick_eval.py`, `scripts/bano_eval.py`)
 

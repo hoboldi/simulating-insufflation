@@ -57,6 +57,9 @@ def main():
         r = np.load(od / "sim" / run / "result.npz")
         mesh_name = json.loads((od / "sim" / run / "checks.json").read_text())["mesh"]
         m = np.load(od / "mesh" / f"{mesh_name}.npz")
+        if r["frames"].shape[1] != len(m["points"]):
+            print("skip", run, "(wall-only run: reduced mesh, not supported by the viewer)")
+            continue
         surf = {s: m[f"surf_{s}"] for s in SURF}
         surf["skin"] = largest_face_component(surf["skin"])  # drop crack remnants inside the body
         nodes = np.unique(np.concatenate([surf[s].ravel() for s in SURF]))
