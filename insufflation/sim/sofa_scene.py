@@ -87,7 +87,7 @@ def run(mesh: dict, cfg_sim: dict, *, rest: np.ndarray, start: np.ndarray, gravi
     if ct:
         # stage 6: Lagrangian frictionless contact between the wall side and the viscera side of the cut
         root.addObject("FreeMotionAnimationLoop")
-        root.addObject("BlockGaussSeidelConstraintSolver", maxIterations=int(ct.get("gs_iterations", 1000)),
+        csolver = root.addObject("BlockGaussSeidelConstraintSolver", maxIterations=int(ct.get("gs_iterations", 1000)),
                        tolerance=float(ct.get("gs_tolerance", 1e-6)))
         root.addObject("CollisionPipeline")
         root.addObject("BruteForceBroadPhase")
@@ -123,7 +123,14 @@ def run(mesh: dict, cfg_sim: dict, *, rest: np.ndarray, start: np.ndarray, gravi
                            useTangentStiffness=bool(cfg_sim.get("pressure_tangent_stiffness", True)))
     if ct:
         if ct.get("correction", "linear") == "uncoupled":
-            body.addObject("UncoupledConstraintCorrection", useOdeSolverIntegrationFactors=True)
+            # per-node compliance 1/m (free-mass response; the default compliance is far too small in mm/g/s)
+            vt = np.abs(tet_volumes(rest, tets))
+            m_node = np.zeros(len(rest))
+            for k in range(4):
+                np.add.at(m_node, tets[:, k], vt * cfg_sim["density"] / 4.0)
+            comp = 1.0 / np.maximum(m_node, 1e-9) * float(ct.get("compliance_scale", 1.0))
+            body.addObject("UncoupledConstraintCorrection", useOdeSolverIntegrationFactors=True,
+                           compliance=comp.tolist())
         else:
             body.addObject("LinearSolverConstraintCorrection")
         models = ct.get("models", {"coll_wall": ("Triangle",), "coll_visc": ("Point",)})
@@ -168,7 +175,14 @@ def run(mesh: dict, cfg_sim: dict, *, rest: np.ndarray, start: np.ndarray, gravi
         if step % record_every == 0 or step == n_steps:
             frames.append(x.astype(np.float32))
             times.append(t)
-            log(f"[{label}] t={t:.2f}s load={s:.2f} max_disp={d['max_disp']:.1f}mm max_speed={d['max_speed']:.1f}mm/s inverted={inverted} ({time.time() - t_wall:.0f}s)")
+            extra = ""
+            if ct:
+                try:
+                    extra = (f" constraints={csolver.findData('currentNumConstraints').value}"
+                             f" gs_it={csolver.findData('currentIterations').value} gs_err={csolver.findData('currentError').value:.2e}")
+                except Exception as e:  # noqa: BLE001
+                    extra = f" (no solver stats: {e})"
+            log(f"[{label}] t={t:.2f}s load={s:.2f} max_disp={d['max_disp']:.1f}mm max_speed={d['max_speed']:.1f}mm/s inverted={inverted} ({time.time() - t_wall:.0f}s){extra}")
         if inverted:
             status = f"{inverted} inverted tets at step {step}"
             break

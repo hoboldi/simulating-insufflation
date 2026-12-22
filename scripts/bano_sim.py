@@ -195,6 +195,8 @@ def main():
                            "alarm_mm": cc["alarm_mm"], "contact_mm": cc["contact_mm"], "mu": cc["mu"]}
         sc["checks"]["max_penetration_mm"] = cc["max_penetration_mm"]
         mesh["contact"]["correction"] = a.contact_correction or cc.get("correction", "linear")
+        if cc.get("models"):
+            mesh["contact"]["models"] = {"coll_wall": tuple(cc["models"]["wall"]), "coll_visc": tuple(cc["models"]["viscera"])}
         log(f"contact: {int(okw.sum())} wall / {int(oka.sum())} viscera collision triangles "
             f"({int((~okw).sum())} / {int((~oka).sum())} at shared rim nodes left out); {cc}")
     if a.pressure_on_viscera:
@@ -228,17 +230,23 @@ def main():
     elif use_g:
         # Bano: inverse gravity -> gravity-free rest shape; then refine by fixed-point iterations.
         # Own choice: the slit is closed during these steps (no contact in the tied model).
-        mc = closed_mesh(mesh) if (len(mesh["free_abdo"]) and not a.contact) else mesh
+        close = len(mesh["free_abdo"]) and (not a.contact or cfg["contact"].get("gravity_steps", "contact") == "closed")
+        mc = closed_mesh(mesh) if close else mesh
+        if close and a.contact:
+            log("contact run: inverse gravity and gravity check with the cut CLOSED (viscera tied); contact from the "
+                "insufflation step on [A]")
         r = S.run(mc, sc, rest=x_ct, start=x_ct, gravity_vec=-g, gravity_ramp=True, pressure_pa=0.0,
                   duration_s=dur, ramp_s=sc["ramp_s"], label="inverse gravity", log=log)
         summary["runs"]["inverse_gravity"] = {k: r[k] for k in ("status", "seconds", "checks")}
         if r["status"] != "ok":
             log(f"STOP: inverse gravity failed: {r['checks']['flags']}")
+            np.savez_compressed(d / "fail_state.npz", x=r["final"], start=x_ct, frames=r["frames"])
             save_json(d / "checks.json", summary)
             return
         rest = r["final"]
         if "dup2orig" in mc:
-            rest = rest[mc["dup2orig"]]
+            off = x_ct - x_ct[mc["dup2orig"]]  # viscera-side duplicates keep their gap offset (0 elsewhere)
+            rest = rest[mc["dup2orig"]] + (off if a.contact else 0.0)
         hist = []
         for it in range(sc["gravity_fixed_point_iters"] + 1):
             rg = S.run(mc, sc, rest=rest, start=rest, gravity_vec=g, gravity_ramp=True, pressure_pa=0.0,
@@ -250,7 +258,7 @@ def main():
             log(f"gravity check it{it}: status {rg['status']}; distance to CT mean {err.mean():.2f} p95 {np.percentile(err, 95):.2f} max {err.max():.2f} mm")
             x_g = rg["final"]
             if "dup2orig" in mc:
-                x_g = x_g[mc["dup2orig"]]
+                x_g = x_g[mc["dup2orig"]] + ((x_ct - x_ct[mc["dup2orig"]]) if a.contact else 0.0)
             if rg["status"] != "ok":
                 break
             if it < sc["gravity_fixed_point_iters"]:

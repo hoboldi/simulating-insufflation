@@ -37,7 +37,12 @@ contact:
   correction: uncoupled     # [A] UncoupledConstraintCorrection (compliance from the ODE integration factors):
                             # LinearSolverConstraintCorrection (exact, with SparseLDL) did not finish one step in
                             # 150 s on the synthetic torso (thousands of contacts); uncoupled: ~2.7 s per step
-  # collision models: wall side triangles, viscera side points (fewer contact pairs than triangle/line/point)
+  gravity_steps: closed     # [A] inverse gravity + gravity check with the cut closed (viscera tied); contact only from
+                            # the insufflation step on. With contact in the inverse step the synthetic torso failed
+                            # (viscera slide to the front wall, 4-5 mm penetration at the diaphragm corner, 1 inverted tet)
+  models:                   # collision models per side (SOFA <Name>CollisionModel)
+    wall: [Triangle, Line, Point]
+    viscera: [Triangle, Line, Point]
 
 # ---------------------------------------------------------------- stage 3: meshes
 mesh:

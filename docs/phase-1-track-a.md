@@ -196,7 +196,7 @@ Plan and status (update after each step):
 |---|---|---|---|
 | C0 | case coordinates out of the public config (`docs/local/bano_case03.local.yaml`, merged by `load_config`) | | done |
 | C1 | mesh with separate bodies (`bano_mesh.py --variant contact`): conforming CGAL mesh of the r2 regions; pieces of a body joined only by an edge/node relabelled (`contact_mesh.relabel_islands`); all abdominal-viscera interface nodes split except the area around the kidneys (`crack_contact`); free viscera surface moved 1 mm inward (`inward_gap`) | volumes within 2 % (the 1 mm gap costs ~3 % of the viscera volume), no inverted tets, no hanging tets | done: synthetic and real (`contact_coarse_smooth2`) |
-| C2 | SOFA contact on the synthetic torso (`bano_sim.py --contact`): FreeMotionAnimationLoop, BlockGaussSeidelConstraintSolver, LocalMinDistance (alarm 3 mm, contact 0.5 mm), FrictionContactConstraint mu=0, wall triangles vs viscera points, UncoupledConstraintCorrection | viscera < 1 mm inside the wall, nothing inverted, at rest | running |
+| C2 | SOFA contact on the synthetic torso (`bano_sim.py --contact`): FreeMotionAnimationLoop, BlockGaussSeidelConstraintSolver, LocalMinDistance (alarm 3 mm, contact 0.5 mm), FrictionContactConstraint mu=0, triangle/line/point models on both sides, UncoupledConstraintCorrection with compliance 1/m per node | viscera < 1 mm inside the wall, nothing inverted, at rest | running |
 | C3 | real pig: same, gravity (inverse + forward) and 12 mmHg on the free inner wall | same checks | open |
 | C4 | evaluation, variant A with contact, viewer | | open |
 
@@ -204,6 +204,15 @@ Kidneys for the attachment: nnInteractive, prompts `outputs/bano03/prompts/pre_k
 point per kidney, placed on the CT by eye, not from manual labels). The left mask probably includes some tissue next
 to the kidney (283 vs 226 mL); it only defines the attachment area, which is also limited to the back half of the
 interface (posterior of the block centroid of each axial slice), within `contact.tie_margin_mm`.
+
+C2 attempts on the synthetic torso (2026-12-22):
+1. contact in all steps, `UncoupledConstraintCorrection` with its default compliance: ~8400 contacts were detected
+   but had no effect (same motion as without contact; the default compliance is far too small in mm/g/s).
+2. per-node compliance 1/m: contact acts, but inverse gravity (viscera pushed to the front wall) failed at step 12:
+   viscera 3.9 mm inside the wall at the diaphragm corner, 1 inverted viscera tet; the Gauss-Seidel solver needed
+   up to 664 iterations.
+3. now: inverse gravity and gravity check with the cut closed (as in stage 4), contact from the insufflation step
+   on (`contact.gravity_steps: closed`, a deviation: the gravity-free shape is computed with the viscera tied).
 
 Contact solver notes: `GenericConstraintSolver` no longer exists in SOFA 26.06 (use `BlockGaussSeidelConstraintSolver`).
 `LinearSolverConstraintCorrection` with SparseLDL did not finish one step in 150 s (thousands of contacts: each needs
