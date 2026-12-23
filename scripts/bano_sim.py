@@ -146,6 +146,17 @@ def main():
                     help="stage 6: separate bodies (mesh variant contact) with frictionless Lagrangian contact")
     ap.add_argument("--record-every", type=int, default=None)
     ap.add_argument("--contact-correction", default=None, choices=["linear", "uncoupled"])
+    ap.add_argument("--contact-nodes", type=int, default=None,
+                    help="decimate the collision surfaces to about this many nodes per side (0 = FEM surfaces)")
+    ap.add_argument("--collision-dist", type=float, default=None, help="override contact.collision_dist_mm")
+    ap.add_argument("--collision-normal", type=float, default=None, help="override contact.collision_normal_deg")
+    ap.add_argument("--contact-models-wall", default=None, help="collision models of the wall side, e.g. Triangle")
+    ap.add_argument("--contact-models-visc", default=None, help="collision models of the viscera side, e.g. Point")
+    ap.add_argument("--rayleigh-mass", type=float, default=None, help="override sim.rayleigh_mass (damping)")
+    ap.add_argument("--rayleigh-stiffness", type=float, default=None, help="override sim.rayleigh_stiffness")
+    ap.add_argument("--stop-speed", type=float, default=None,
+                    help="stop a load step early once all nodes are slower than this (mm/s) for 5 steps at full load")
+    ap.add_argument("--threads", type=int, default=None, help="threads of the exact contact correction")
     ap.add_argument("--contact-alarm", type=float, default=None, help="override contact.alarm_mm")
     ap.add_argument("--contact-dist", type=float, default=None, help="override contact.contact_mm")
     ap.add_argument("--contact-intersection", default=None, choices=["localmin", "minproximity"])
@@ -198,6 +209,12 @@ def main():
         sc["record_every"] = a.record_every
     if a.transient_inverted is not None:
         sc["max_transient_inverted"] = a.transient_inverted
+    if a.rayleigh_mass is not None:
+        sc["rayleigh_mass"] = a.rayleigh_mass
+    if a.rayleigh_stiffness is not None:
+        sc["rayleigh_stiffness"] = a.rayleigh_stiffness
+    if a.stop_speed is not None:
+        sc["stop_speed_mm_s"] = a.stop_speed
     if a.no_pressure_tangent:
         sc["pressure_tangent_stiffness"] = False
     if a.fp_iters is not None:
@@ -227,6 +244,18 @@ def main():
         if a.contact_models:
             mods = a.contact_models.split(",")
             cc["models"] = {"wall": mods, "viscera": mods}
+        for side, arg in (("wall", a.contact_models_wall), ("viscera", a.contact_models_visc)):
+            if arg:
+                cc["models"] = {**cc["models"], side: arg.split(",")}
+        mesh["contact"]["threads"] = a.threads or int(cc.get("threads", 4))
+        n_coll = cc.get("collision_nodes", 0) if a.contact_nodes is None else a.contact_nodes
+        if n_coll:
+            from insufflation.collision_surface import coarse_pair
+            wc, vc, info = coarse_pair(mesh["points"], mesh["free_wall"][okw], mesh["free_abdo"][oka], int(n_coll),
+                                       max_normal_deg=float(a.collision_normal or cc.get("collision_normal_deg", 50.0)),
+                                       max_dist_mm=float(a.collision_dist or cc.get("collision_dist_mm", 4.0)))
+            mesh["contact"]["wall_faces"], mesh["contact"]["visc_faces"] = wc, vc
+            log(f"coarse collision surfaces: {info}")
         if cc.get("models"):
             mesh["contact"]["models"] = {"coll_wall": tuple(cc["models"]["wall"]), "coll_visc": tuple(cc["models"]["viscera"])}
         log(f"contact: {int(okw.sum())} wall / {int(oka.sum())} viscera collision triangles "
@@ -245,7 +274,7 @@ def main():
     log(f"mesh {a.mesh}: {len(x_ct)} nodes, {len(mesh['tets'])} tets, fixed {len(mesh['fixed'])}, "
         f"pressure faces {len(mesh['pressure_faces'])}; materials {sc['materials']}; p={p_mmhg} mmHg; g={g}")
     summary = {"name": name, "mesh": a.mesh, "wall_only": a.wall_only, "ramp_s": sc["ramp_s"],
-               "linear_solver": sc.get("linear_solver", "cg"), "dt": sc["dt"], "steps": a.steps, "pressure_mmhg": p_mmhg, "materials": sc["materials"],
+               "linear_solver": sc.get("linear_solver", "cg"), "dt": sc["dt"], "steps": a.steps, "args": vars(a), "rayleigh": [sc["rayleigh_mass"], sc["rayleigh_stiffness"]], "pressure_mmhg": p_mmhg, "materials": sc["materials"],
                "gravity": None if a.no_gravity else g.tolist(),
                "pressure_on_viscera": a.pressure_on_viscera, "contact": a.contact,
                "pressure_tangent_stiffness": sc.get("pressure_tangent_stiffness", True), "fixed_nodes": int(len(mesh["fixed"])), "runs": {}}
@@ -275,7 +304,9 @@ def main():
             np.savez_compressed(d / "fail_state.npz", x=r["final"], start=x_ct, frames=r["frames"])
             save_json(d / "checks.json", summary)
             return
+        save_json(d / "diag_inverse_gravity.json", r["diag"])
         rest = r["final"]
+        np.save(d / "rest_inverse_gravity.npy", rest)
         if "dup2orig" in mc:
             off = x_ct - x_ct[mc["dup2orig"]]  # viscera-side duplicates keep their gap offset (0 elsewhere)
             rest = rest[mc["dup2orig"]] + (off if a.contact else 0.0)
@@ -308,6 +339,7 @@ def main():
     p_pa = p_mmhg * S.MMHG_TO_PA
     r = S.run(mesh, sc, rest=rest, start=start, gravity_vec=(g if use_g else 0 * g), gravity_ramp=False,
               pressure_pa=p_pa, duration_s=dur, ramp_s=sc["ramp_s"], label="insufflation", log=log)
+    save_json(d / "diag_insufflation.json", r["diag"])
     summary["runs"]["insufflation"] = {k: r[k] for k in ("status", "seconds", "checks")}
     v0, v1 = cavity_volume_ml(mesh, start), cavity_volume_ml(mesh, r["final"])
     summary["cavity_ml"] = {"start": v0, "final": v1}

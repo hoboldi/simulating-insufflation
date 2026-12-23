@@ -106,7 +106,10 @@ def run(mesh: dict, cfg_sim: dict, *, rest: np.ndarray, start: np.ndarray, gravi
     body.addObject("EulerImplicitSolver", rayleighMass=cfg_sim["rayleigh_mass"],
                    rayleighStiffness=cfg_sim["rayleigh_stiffness"])
     if cfg_sim.get("linear_solver", "cg") == "ldl":
-        body.addObject("SparseLDLSolver", template="CompressedRowSparseMatrixMat3x3d")
+        ldl_kw = {}
+        if ct and ct.get("correction") == "linear":  # J M^-1 J^T (one solve per contact) on several threads
+            ldl_kw = {"parallelInverseProduct": True, "nbThreads": int(ct.get("threads", 4))}
+        body.addObject("SparseLDLSolver", template="CompressedRowSparseMatrixMat3x3d", **ldl_kw)
     else:
         body.addObject("CGLinearSolver", iterations=cfg_sim["cg_iterations"], tolerance=cfg_sim["cg_tolerance"],
                        threshold=1e-20)
@@ -180,7 +183,11 @@ def run(mesh: dict, cfg_sim: dict, *, rest: np.ndarray, start: np.ndarray, gravi
         vol = tet_volumes(x, tets)
         inverted = int(np.sum(np.sign(vol) != sign0))
         d = {"t": round(t, 4), "load": round(s, 4), "max_disp": float(disp.max()), "max_speed": float(np.linalg.norm(v, axis=1).max()),
-             "inverted": inverted}
+             "inverted": inverted, "wall_s": round(time.time() - t_wall, 2)}
+        if ct:
+            d["constraints"] = int(csolver.currentNumConstraints.value)
+            d["gs_it"] = int(csolver.currentIterations.value)
+            d["gs_err"] = float(csolver.currentError.value)
         diag.append(d)
         if step % record_every == 0 or step == n_steps:
             frames.append(x.astype(np.float32))
@@ -202,6 +209,14 @@ def run(mesh: dict, cfg_sim: dict, *, rest: np.ndarray, start: np.ndarray, gravi
                 break
             if not diag[-2:-1] or diag[-2]["inverted"] == 0:
                 log(f"[{label}] step {step}: {inverted} inverted tets (transient allowed up to {lim_inv})")
+        # early stop at rest: full load and every node slower than stop_speed for 5 steps in a row (0 = off)
+        stop_v = float(cfg_sim.get("stop_speed_mm_s", 0.0))
+        if stop_v > 0 and t >= ramp_s and len(diag) >= 5 and all(q["max_speed"] < stop_v and q["load"] >= 1.0 for q in diag[-5:]):
+            log(f"[{label}] at rest (max speed < {stop_v} mm/s for 5 steps) at t={t:.2f}s, stopped early")
+            if times[-1] != t:
+                frames.append(x.astype(np.float32))
+                times.append(t)
+            break
         if d["max_disp"] > cfg_sim["checks"]["max_disp_mm"]:
             status = f"displacement {d['max_disp']:.0f} mm > limit at step {step}"
             break
@@ -262,6 +277,12 @@ def checks(mesh, rest, start, x, v, cfg_sim, status) -> dict:
         out["viscera_penetration_signed_test_max"] = float(np.maximum(depth, 0.0).max())
         out["viscera_penetration_mm"] = {"max": float(pen.max()), "p99": float(np.percentile(pen, 99)),
                                          "n_over_1mm": int((pen > 1.0).sum()), "n_over_2mm": int((pen > 2.0).sum())}
+        # reverse test (information, not a pass criterion): wall nodes inside viscera tets
+        wn = np.setdiff1d(np.unique(mesh["free_wall"]), shared)
+        ins_w = points_in_tets(x, mesh["tets"][body_of(mesh["tet_label"]) == 1], x[wn])
+        dw = np.where(ins_w, np.abs(penetration_depth(x, mesh["free_abdo"], x[wn])), 0.0)
+        out["wall_nodes_in_viscera_mm"] = {"max": float(dw.max()), "p99": float(np.percentile(dw, 99)),
+                                           "n_over_1mm": int((dw > 1.0).sum()), "n_over_2mm": int((dw > 2.0).sum())}
         lim = float(c.get("max_penetration_mm", 10.0))
         if pen.max() > lim:
             out["flags"].append(f"viscera penetrate the wall by up to {pen.max():.1f} mm (limit {lim} mm)")
