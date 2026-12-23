@@ -334,6 +334,17 @@ main cause of the failures. One change at a time:
    regions. The regions were not changed (decision open).
    The penetration comes from the 0.5 mm contact distance on decimated surfaces; next test: 1.0 mm (= initial gap).
 
+5. **Contact distance 1.0 mm** (`s3_p_exact_c1000_d1`, job 98033, pressure only): same 18 wall tets, max 1.4 mm, 1 node
+   > 1 mm. The nodes inside the wall are all on the coarse viscera surface, so the likely cause is the coarse
+   *wall* surface, which lies up to 3.5 mm away from the FEM wall surface.
+6. **Gravity steps with contact, exact correction** (`s3_g_exact`, job 98032): new mesh, 828 collision nodes, ramp 3 s,
+   Rayleigh mass 10 (before: 2), contact distance 1.0 mm = initial gap, so the gap is closed from the start and there is
+   no switch. **Inverse gravity reaches full load with 0 inverted tets** (98021: 29 at load 0.22). Criteria NOT met: max
+   5.7 mm inside the wall, 59 nodes > 1 mm. The gravity check starts from the CT shape (`--gravity-start ct`).
+   Several things changed at once, so this does not show which one helped. Control with the uncoupled correction and
+   the same settings: `s3_g_unc`. Next: the same run with a collision surface at most 1 mm away from the FEM surface
+   (`--collision-dist 1.0`, about 1700 nodes): `s3_g_exact_fine`.
+
 **Old status at the end of the session (2026-12-22 23:05): contact is not stable on the real pig yet.** (superseded by the second day, above) Solved: mesh
 defects (spikes, folds), missed contacts (cone filter), synthetic pressure test passes. Open: (a) the switch from
 the closed gravity state to contact (impact), (b) inverse gravity with contact (pinching at the front-cranial
