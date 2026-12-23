@@ -401,7 +401,7 @@ main cause of the failures. One change at a time:
    Control: an independent nnInteractive mask with new boxes (`wallcheck_d`, never used in the model) gives nearly the
    same inner wall. It shows the same type of mistake at other places (listed in the local findings, NOT changed). One of
    them lies exactly where the worst nodes went through the wall in point 11.
-14. **Inner wall correction of both masks (pre mask approved by Adrian, post mask not yet).** Adrian approved the complete version
+14. **Inner wall correction of both masks (both approved by Adrian, 2026-12-23).** Adrian approved the complete version
    of point 13 and asked for all listed places plus the post CT, which is our ground truth. Rule: the boundary follows the
    inner side of the abdominal wall as visible in the same CT. `scripts/bano_innerwall.py`: majority of three nnInteractive
    masks (old, old corrected with points in the wall, independent with new boxes); at the psoas the corrected mask decides
@@ -420,9 +420,9 @@ main cause of the failures. One change at a time:
    0.5 s. The old one (every node slower than 0.2 mm/s) is never reached in contact because single nodes jitter.
    Stiffness values, 12 mmHg and the pressure area are unchanged. Attachment checked on the new mesh: 2 patches, 301 cm2 (old
    270), median 1.7 and max 9.9 mm from the kidneys, all kidney voxels inside the viscera region, psoas outside.
-   Evaluation and "do nothing" wait for the approval of the post mask.
+   Evaluation: point 17.
 
-16. **Bowel loops in the post mask, and the volume check (post mask waits for Adrian's OK).** Thin-walled, gas-filled bowel
+16. **Bowel loops in the post mask, and the volume check (post mask approved by Adrian, 2026-12-23).** Thin-walled, gas-filled bowel
    loops that float in the CO2 now belong to the viscera (nnInteractive, post CT only; `bano_regions.py build_post --loops`).
    Evaluation gas volume (cavity minus viscera): 6.63 -> 6.43 L. The CO2 measured by density stays 6.28 L, it never
    contained the big loop. A few loops of some mL each in the caudal part are still outside or cut.
@@ -432,6 +432,33 @@ main cause of the failures. One change at a time:
    stomach), where the visible organ cross-section is smaller in the post CT and both masks follow the organ edge. The
    caudal part has slightly more in the post CT. The cause is not proven. Hypotheses [A]: less blood in liver and spleen
    under pressure, tissue moved past the pelvic limit, remaining segmentation error.
+
+17. **Masks frozen, evaluation as a job chain (2026-12-23).** Final masks of case 03: `outputs/bano03/final_masks/` (read-only:
+   pre labels, post masks, kidneys, registration). The SHA-256 checksums are in git, `configs/bano03_final_masks.sha256`.
+   `bano_eval.py --final` checks them on every call, stops if a file changed, and writes to `eval_final/`. **The masks must
+   not be changed after seeing results.** The results on the old masks stay in `eval/`; the two sets must not be mixed.
+   Rules fixed before the results were known: a run passes if it finished, has 0 inverted tets, is at rest (99 % of the nodes
+   moved < 0.1 mm in the last 0.5 s) and, with contact, has no viscera node > 1 mm inside the wall. A failed run stays in the
+   table, marked FAILED, with how far it got and why (`scripts/bano_report.py`, tested on old failed runs).
+
+   | Job | What | Starts |
+   |---|---|---|
+   | 98065 | gravity with contact, `iw_gravity` | running |
+   | 98066 | 12 mmHg with contact, `iw_contact` | only if 98065 passes |
+   | 98067 | bonded run, `iw_tied` | running |
+   | 98073 | frozen surfaces + "do nothing" | done |
+   | 98074 | evaluation of `iw_tied` + table | when 98067 ends (also if failed) |
+   | 98075 | check of the gravity step; if it failed: short diagnosis, cancels 98066, starts nothing new | when 98065 ends |
+   | 98076 | evaluation of `iw_contact` + table | when 98066 ends (also if failed or cancelled) |
+
+**How to resume (state 2026-12-23 evening):**
+1. `squeue --me`. If 98076 is gone, everything is finished.
+2. Read `outputs/bano03/eval_final/report.md`: table, limitation, state and reasons of each run, gravity step. Logs:
+   `outputs/bano03/logs/step-<job>.out` and `eval-<job>.out`, `outputs/bano03/sim/<run>/log.txt`.
+3. If a job was lost, submit only that step again, e.g. `sbatch slurm/bano_eval.sbatch run iw_contact`.
+4. Do not edit `scripts/`, `insufflation/` or `slurm/` in this worktree while jobs are waiting: they read the files when they start.
+5. Next, only together with Adrian: if contact passed, variant A with contact, then viewer; then stop. If it failed, decide
+   first (stop rule of stage 6). No change of stiffness values, no case 10.
 
 **Old status at the end of the session (2026-12-22 23:05): contact is not stable on the real pig yet.** (superseded by the second day, above) Solved: mesh
 defects (spikes, folds), missed contacts (cone filter), synthetic pressure test passes. Open: (a) the switch from

@@ -4,11 +4,15 @@
     .venv/bin/python scripts/bano_eval.py surfaces      # GT (post, registered) + pre baseline surfaces
     .venv/bin/python scripts/bano_eval.py baseline      # "do nothing": pre surfaces vs GT
     .venv/bin/python scripts/bano_eval.py sim --surfaces outputs/bano03/sim/<run>/surfaces.npz --name <run>
+
+With --final: read the frozen masks (<out_dir>/final_masks, checksums in configs/bano03_final_masks.sha256, checked on
+every call) and write to <out_dir>/eval_final. Without it: the old masks (r2) and <out_dir>/eval, as before.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -22,17 +26,47 @@ from insufflation import regions as R  # noqa: E402
 from insufflation.bano import ABDO, THORAX, Grid, largest_face_component, load_config, load_work, out_dir, save_json, sub  # noqa: E402
 
 
+FINAL = False  # set by --final
+
+
+def pre_labels_path(cfg):
+    return out_dir(cfg) / ("final_masks/pre_labels.npz" if FINAL else "regions/labels_pre.npz")
+
+
+def post_eval_path(cfg):
+    return out_dir(cfg) / ("final_masks/post_eval.npz" if FINAL else "regions/post_eval.npz")
+
+
+def registration_path(cfg):
+    return out_dir(cfg) / ("final_masks/registration.json" if FINAL else "eval/registration.json")
+
+
+def eval_dir():
+    return "eval_final" if FINAL else "eval"
+
+
+def check_frozen(cfg):
+    """Stop if a frozen file differs from the checksum in git."""
+    ref = Path(__file__).resolve().parents[1] / "configs" / "bano03_final_masks.sha256"
+    for line in ref.read_text().splitlines():
+        want, name = line.split()
+        got = hashlib.sha256((out_dir(cfg) / "final_masks" / name).read_bytes()).hexdigest()
+        if got != want:
+            sys.exit(f"STOP: frozen file {name} was changed (sha256 {got[:12]}, expected {want[:12]})")
+    print("frozen masks: checksums OK")
+
+
 def roi(cfg):
     """z-range (LPS S, mm) to evaluate: from the caudal end of the pre abdominal block to the cranial end of the
     thoracic block, minus end_margin at the scan ends of both scans."""
-    z = np.load(out_dir(cfg) / "regions" / "labels_pre.npz")
+    z = np.load(pre_labels_path(cfg))
     g = Grid(z["shape"], z["spacing"], z["origin"])
     lab = z["labels"]
     ka = np.nonzero((lab == ABDO).any((0, 1)))[0]
     kt = np.nonzero((lab == THORAX).any((0, 1)))[0]
     z0, z1 = g.to_lps([0, 0, ka.min()])[2], g.to_lps([0, 0, kt.max()])[2]
     m = cfg["eval"]["end_margin_mm"]
-    reg = json.loads((out_dir(cfg) / "eval" / "registration.json").read_text())
+    reg = json.loads(registration_path(cfg).read_text())
     ends = reg["scan_z_pre"] + reg["scan_z_post_in_pre"]
     lo, hi = max(z0, min(ends) + m), min(z1, max(ends) - m)
     lo = max(lo, reg["scan_z_pre"][0] + m, reg["scan_z_post_in_pre"][0] + m)
@@ -43,7 +77,7 @@ def roi(cfg):
 def cmd_register(cfg, a):
     ec = cfg["eval"]
     pre, post = load_work(cfg, "pre"), load_work(cfg, "post")
-    lab = np.load(out_dir(cfg) / "regions" / "labels_pre.npz")["labels"]
+    lab = np.load(pre_labels_path(cfg))["labels"]
     ka = np.nonzero((lab == ABDO).any((0, 1)))[0].min()
     zmin = pre["grid"].to_lps([0, 0, ka])[2]
     zr = (zmin - 80.0, zmin + 40.0)  # pelvis z-range (assumption; same LPS range in post, frames nearly coincide)
@@ -84,26 +118,26 @@ def cmd_register(cfg, a):
 
 
 def cmd_surfaces(cfg, a):
-    reg = json.loads((out_dir(cfg) / "eval" / "registration.json").read_text())
+    reg = json.loads(registration_path(cfg).read_text())
     t = np.asarray(reg["T_post_to_pre"])
-    pz = np.load(out_dir(cfg) / "regions" / "post_eval.npz")
+    pz = np.load(post_eval_path(cfg))
     gpost = Grid(pz["shape"], pz["spacing"], pz["origin"])
     gt = {}
     for name, key in (("skin", "body"), ("inner_wall", "cavity"), ("abdominal_viscera", "abdo")):
         v, f = Q.mask_surface(pz[key], gpost)
         gt[name] = (Q.apply(t, v), f)
-    lz = np.load(out_dir(cfg) / "regions" / "labels_pre.npz")
+    lz = np.load(pre_labels_path(cfg))
     g = Grid(lz["shape"], lz["spacing"], lz["origin"])
     lab = lz["labels"]
     pre = {"skin": Q.mask_surface(lab > 0, g), "inner_wall": Q.mask_surface(lab == ABDO, g),
            "abdominal_viscera": Q.mask_surface(lab == ABDO, g)}
     for nm, d in (("gt_surfaces", gt), ("pre_surfaces", pre)):
-        np.savez_compressed(sub(cfg, "eval", f"{nm}.npz"), **{f"{k}_v": v for k, (v, f) in d.items()},
+        np.savez_compressed(sub(cfg, eval_dir(), f"{nm}.npz"), **{f"{k}_v": v for k, (v, f) in d.items()},
                             **{f"{k}_f": f for k, (v, f) in d.items()})
     info = {"gt_gas_ml": float(pz["gas"].sum() * np.prod(gpost.spacing) / 1000),
             "gt_cavity_ml": Q.closed_volume_ml(*gt["inner_wall"]), "gt_viscera_ml": Q.closed_volume_ml(*gt["abdominal_viscera"]),
             "pre_cavity_ml": Q.closed_volume_ml(*pre["inner_wall"])}
-    save_json(sub(cfg, "eval", "surfaces.json"), info)
+    save_json(sub(cfg, eval_dir(), "surfaces.json"), info)
     print(info)
 
 
@@ -125,8 +159,8 @@ def evaluate(cfg, sim: dict, name: str, start: dict | None = None) -> dict:
     """start: the run's own start surfaces (mesh at the CT shape). If given, the simulated front lift is measured
     against it instead of the pre mask surface (the smoothed meshes have no teats, which sit in the lift bands)."""
     sim = main_skin(sim)
-    gt = load_surfaces(out_dir(cfg) / "eval" / "gt_surfaces.npz")
-    pre = load_surfaces(out_dir(cfg) / "eval" / "pre_surfaces.npz")
+    gt = load_surfaces(out_dir(cfg) / eval_dir() / "gt_surfaces.npz")
+    pre = load_surfaces(out_dir(cfg) / eval_dir() / "pre_surfaces.npz")
     zr = roi(cfg)
     res = {"name": name, "z_range": zr, "metric": Q.compare(sim, gt, zr)}
     zp = cfg["eval"].get("z_min_incl_pelvis_mm")
@@ -138,7 +172,7 @@ def evaluate(cfg, sim: dict, name: str, start: dict | None = None) -> dict:
     res["gas_ml"] = Q.closed_volume_ml(*sim["inner_wall"]) - Q.closed_volume_ml(*sim.get("abdominal_viscera", pre_visc))
     res["gt_gas_ml"] = Q.closed_volume_ml(*gt["inner_wall"]) - Q.closed_volume_ml(*gt["abdominal_viscera"])
     mid_x = float(np.median(pre["skin"][0][:, 0]))
-    lab = np.load(out_dir(cfg) / "regions" / "labels_pre.npz")
+    lab = np.load(pre_labels_path(cfg))
     ga = Grid(lab["shape"], lab["spacing"], lab["origin"])
     ka = np.nonzero((lab["labels"] == ABDO).any((0, 1)))[0]
     za = (max(zr[0], ga.to_lps([0, 0, ka.min()])[2]), min(zr[1], ga.to_lps([0, 0, ka.max()])[2]))
@@ -150,7 +184,7 @@ def evaluate(cfg, sim: dict, name: str, start: dict | None = None) -> dict:
                             "sim_mean": float(np.nanmean(y_ref - y_sim)), "sim_max": float(np.nanmax(y_ref - y_sim)),
                             "sim_reference": "run start surface" if start is not None else "pre mask surface",
                             "z_range": za, "profile_pre": y_pre, "profile_gt": y_gt, "profile_sim": y_sim}
-    save_json(sub(cfg, "eval", f"result_{name}.json"), res)
+    save_json(sub(cfg, eval_dir(), f"result_{name}.json"), res)
     return res
 
 
@@ -169,7 +203,7 @@ def print_table(res):
 
 
 def cmd_baseline(cfg, a):
-    pre = load_surfaces(out_dir(cfg) / "eval" / "pre_surfaces.npz")
+    pre = load_surfaces(out_dir(cfg) / eval_dir() / "pre_surfaces.npz")
     print_table(evaluate(cfg, pre, "baseline_pre"))
 
 
@@ -184,8 +218,15 @@ def main():
     ap.add_argument("--config", default=None)
     ap.add_argument("--surfaces")
     ap.add_argument("--name", default="sim")
+    ap.add_argument("--final", action="store_true", help="frozen masks, results in eval_final")
     a = ap.parse_args()
     cfg = load_config(a.config)
+    if a.final:
+        global FINAL
+        FINAL = True
+        if a.cmd == "register":
+            sys.exit("the registration is frozen together with the masks")
+        check_frozen(cfg)
     {"register": cmd_register, "surfaces": cmd_surfaces, "baseline": cmd_baseline, "sim": cmd_sim}[a.cmd](cfg, a)
 
 

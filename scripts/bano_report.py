@@ -1,0 +1,268 @@
+"""Report for the runs on the frozen masks (conda env `sofa`): result table, state of each run, diagnosis of failed runs.
+
+    python scripts/bano_report.py table                 # -> <out_dir>/eval_final/report.md + report.json
+    python scripts/bano_report.py gravity iw_gravity    # -> <out_dir>/eval_final/gravity_<name>.md; exit 1 if it failed
+
+The states are decided by rules fixed before the results were known (2026-12-23):
+- passed: the run finished, 0 inverted tets, at rest, and (contact runs only) no viscera node > 1 mm inside the wall.
+- at rest: 99 % of the nodes moved less than 0.1 mm in the last 0.5 s of a finished run.
+- a failed run stays in the table, marked FAILED, with the numbers of its last state.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from insufflation.bano import load_config, out_dir  # noqa: E402
+from insufflation.contact_mesh import body_of, points_in_tets  # noqa: E402
+from insufflation.sim.sofa_scene import penetration_depth, tet_volumes  # noqa: E402
+
+REST_MM = 0.1
+SURF = ("skin", "inner_wall", "abdominal_viscera")
+MATERIAL = {1: "wall", 2: "diaphragm", 3: "abdominal viscera", 4: "thoracic viscera"}
+RUNS = (("baseline_pre", '"Do nothing" (pre CT surfaces)'), ("iw_tied", "Bano, viscera bonded to the wall"),
+        ("iw_contact", "Bano with contact"))
+
+
+def in_queue(name):
+    """True if a job with this run name is still pending or running (sacct does not work on this cluster)."""
+    q = subprocess.run(["squeue", "--me", "-h", "-t", "PENDING,RUNNING", "-o", "%i"], capture_output=True, text=True)
+    for j in q.stdout.split():
+        s = subprocess.run(["scontrol", "show", "job", "-dd", j], capture_output=True, text=True).stdout
+        cmd = next((ln for ln in s.splitlines() if "Command=" in ln), "")
+        if "bano_step.sbatch" in cmd and f" {name} " in cmd + " ":
+            return True
+    return False
+
+
+def span(p):
+    return " ".join(f"{q} {a:.0f}..{b:.0f}" for q, a, b in zip("xyz", p.min(0), p.max(0)))
+
+
+def geometry(od, mesh_name, x, rest):
+    """Inverted tets per material and viscera nodes inside the wall, with positions (pre LPS, mm)."""
+    m = np.load(od / "mesh" / f"{mesh_name}.npz")
+    t, lab = m["tets"], m["tet_label"]
+    inv = np.sign(tet_volumes(x, t)) != np.sign(tet_volumes(rest, t))
+    out = {"inverted": int(inv.sum()), "inverted_where": {}}
+    for k, nm in MATERIAL.items():
+        s = inv & (lab == k)
+        if s.any():
+            out["inverted_where"][nm] = f"{int(s.sum())} at {span(rest[t[s]].mean(1))} (gravity-free shape)"
+    fa, fw = m["crack_free_abdo"], m["crack_free_wall"]
+    aw = m["crack_attached_wall"] if "crack_attached_wall" in m.files else np.zeros((0, 3), int)
+    q = np.setdiff1d(np.unique(fa), np.intersect1d(fa.ravel(), fw.ravel()))
+    ins = points_in_tets(x, t[body_of(lab) == 0], x[q])
+    d = np.where(ins, np.abs(penetration_depth(x, np.vstack([fw, aw]), x[q])), 0.0)
+    out["pen_max_mm"], out["pen_nodes_over_1mm"], out["pen_nodes_tested"] = float(d.max()), int((d > 1).sum()), len(q)
+    if (d > 1).any():
+        out["pen_where"] = span(x[q[d > 1]])
+    return out
+
+
+def last_log(d, n=3):
+    f = d / "log.txt"
+    if not f.is_file():
+        return []
+    return [ln[:220] for ln in f.read_text().splitlines() if ln.startswith("[") and "t=" in ln][-n:]
+
+
+def first_inversion(d, what):
+    f = d / f"diag_{what}.json"
+    if not f.is_file():
+        return None
+    for q in json.loads(f.read_text()):
+        if q["inverted"]:
+            return f"first inverted tet at t = {q['t']:.2f} s, load {100 * q['load']:.0f} % ({q['inverted']} tets)"
+    return None
+
+
+def run_state(od, name):
+    d = od / "sim" / name
+    st = {"name": name, "state": "", "why": [], "how_far": ""}
+    log = last_log(d)
+    if not (d / "result.npz").is_file() or "insufflation" not in _runs(d):
+        if in_queue(name):
+            st["state"] = "not finished yet"
+        elif not log:
+            st["state"] = "NOT RUN"
+            st["why"] = ["the job never started (see the report of the gravity step)"]
+        else:
+            st["state"] = "FAILED"
+            st["why"] = ["the run ended without a result (time limit, crash or cancelled); see the job files in logs/"]
+            for f in ("checks.json",):
+                r = _runs(d)
+                if "inverse_gravity" in r and r["inverse_gravity"]["status"] != "ok":
+                    st["why"] = [f"inverse gravity: {r['inverse_gravity']['status']}"]
+            st["how_far"] = log[-1]
+        return st
+    ck = json.loads((d / "checks.json").read_text())
+    c = ck["runs"]["insufflation"]["checks"]
+    diag = json.loads((d / "diag_insufflation.json").read_text())
+    r = np.load(d / "result.npz")
+    st["contact"] = bool(ck["contact"])
+    st["pressure_mmhg"] = ck["pressure_mmhg"]
+    finished = c["status"] == "ok"
+    st["how_far"] = (f"t = {diag[-1]['t']:.2f} s, pressure {ck['pressure_mmhg'] * diag[-1]['load']:.1f} of {ck['pressure_mmhg']:.0f} mmHg"
+                     + (", finished" if finished else ", stopped early by a check"))
+    if np.isfinite(r["final"]).all():
+        st.update(geometry(od, ck["mesh"], r["final"], r["rest"]))
+    mo = c.get("motion_mm")
+    st["motion_p99_mm"] = mo["p99"] if mo else None
+    st["speed_p99_mm_s"] = c.get("final_speed_p99")
+    st["at_rest"] = bool(finished and mo and mo["p99"] < REST_MM)
+    why = [] if finished or "inverted tets at step" in c["status"] else [c["status"]]
+    if st.get("inverted", 1):
+        why.append(f"{st.get('inverted', '?')} inverted tets")
+    if not st["at_rest"]:
+        why.append("not at rest" + (f" (99 % of the nodes moved less than {mo['p99']:.2f} mm in the last 0.5 s, limit {REST_MM} mm)" if mo else ""))
+    if st["contact"] and st.get("pen_nodes_over_1mm", 1):
+        why.append(f"{st.get('pen_nodes_over_1mm', '?')} viscera nodes more than 1 mm inside the wall (max {st.get('pen_max_mm', float('nan')):.1f} mm)")
+    for f in c["flags"]:
+        if "volume change" in f or "displacement" in f or "NaN" in f:
+            why.append(f)
+    st["first_inversion"] = first_inversion(d, "insufflation")
+    st["why"] = list(dict.fromkeys(why))
+    st["state"] = "FAILED" if why else "passed"
+    return st
+
+
+def _runs(d):
+    f = d / "checks.json"
+    return json.loads(f.read_text()).get("runs", {}) if f.is_file() else {}
+
+
+def cmd_table(cfg, od):
+    ed = od / "eval_final"
+    real = np.load(od / "final_masks" / "post_eval.npz")
+    vox = float(np.prod(real["spacing"])) / 1e6  # litres
+    v_visc_post, v_cav = real["abdo"].sum() * vox, real["cavity"].sum() * vox
+    gas_mask, gas_hu = v_cav - v_visc_post, real["gas"].sum() * vox
+    pz = np.load(od / "final_masks" / "pre_labels.npz")
+    v_visc_pre = (pz["labels"] == 3).sum() * float(np.prod(pz["spacing"])) / 1e6
+    vc = json.loads((od / "eval" / "volume_check_innerwall2.json").read_text())["volumes"]
+    dv = (vc["pre"]["tissue_ml"] - vc["post"]["tissue_ml"]) / 1000
+
+    rows, states, gt_lift = [], [], None
+    for name, label in RUNS:
+        st = run_state(od, name) if name != "baseline_pre" else None
+        f = ed / f"result_{name}.json"
+        res = json.loads(f.read_text()) if f.is_file() else None
+        if st:
+            states.append((label, st))
+            if st["state"] in ("not finished yet", "NOT RUN"):
+                res = None
+            if st["state"] != "passed":
+                label = f"**{label} [{st['state']}]**"
+        cells = []
+        for s in SURF:
+            q = res["metric"].get(s, {}).get("sim_to_gt") if res else None
+            cells.append(f"{q['q2']:.1f} / {q['mean']:.1f} ± {q['sd']:.1f}" if q else "–")
+        if res:
+            fl = res["front_lift_mm"]
+            gt_lift = f"{fl['gt_mean']:.0f} / {fl['gt_max']:.0f}"
+            cells += [f"{res['gas_ml'] / 1000:.2f}", f"{fl['sim_mean']:.0f} / {fl['sim_max']:.0f}"]
+        else:
+            cells += ["–", "–"]
+        if st and "inverted" in st:
+            cells += [f"{st['pen_max_mm']:.1f} ({st['pen_nodes_over_1mm']} of {st['pen_nodes_tested']})", str(st["inverted"]),
+                      "yes" if st["at_rest"] else "no"]
+        else:
+            cells += ["–", "–", "–"]
+        rows.append(f"| {label} | " + " | ".join(cells) + " |")
+
+    L = [f"# Case 03, results on the frozen masks ({datetime.now():%Y-%m-%d %H:%M})", "",
+         "Distances simulated surface to real post CT surface in mm: median / mean ± SD.", "",
+         "| Run | Skin | Inner wall | Viscera | Gas (L) | Front lift mean / max (mm) | Penetration max mm (nodes > 1 mm) | Inverted tets | At rest |",
+         "|---|---|---|---|---|---|---|---|---|",
+         "| Bano 2012, pig 1 (paper, other animal) | 2.7 / 3.2 ± 2.2 | 2.4 / 3.4 ± 3.0 | 1.5 / 2.9 ± 3.5 | – | – | – | – | – |",
+         *rows,
+         f"| Real post CT | 0 | 0 | 0 | {gas_mask:.2f} (masks) / {gas_hu:.2f} (CT density) | {gt_lift or '–'} | – | – | – |", "",
+         f"**Limitation, volume difference:** the viscera mask has {v_visc_pre:.2f} L in the pre CT and {v_visc_post:.2f} L in the post "
+         f"CT. Without bowel gas {dv:.2f} L remain unexplained ({100 * dv / (vc['pre']['tissue_ml'] / 1000):.0f} %). The simulation cannot "
+         "lose this volume, so part of the viscera error and of the gas error comes from it. It was not corrected.", "",
+         "Real gas volume: the first value is cavity mask minus viscera mask, the second counts only voxels with CO2 density. "
+         "The simulated value is computed like the first one.", "",
+         "Penetration of the bonded run: viscera nodes cannot slide or be pushed back in this model, so it is only reported there.",
+         "At rest: 99 % of the nodes moved less than 0.1 mm in the last 0.5 s.", "", "## State of the runs", ""]
+    for label, st in states:
+        L.append(f"- **{label}** (`{st['name']}`): {st['state']}. {st['how_far']}")
+        for w in st["why"]:
+            L.append(f"  - reason: {w}")
+        if st.get("first_inversion"):
+            L.append(f"  - {st['first_inversion']}")
+        for nm, w in st.get("inverted_where", {}).items():
+            L.append(f"  - inverted, {nm}: {w}")
+        if st.get("pen_where") and st.get("contact"):
+            L.append(f"  - nodes inside the wall: {st['pen_where']}")
+    if any(st["state"] == "FAILED" for _, st in states):
+        L += ["", "A FAILED run is not a valid result. Its numbers describe the last state and must not be compared as if it had passed."]
+    for f in sorted(ed.glob("gravity_*.md")):
+        L += ["", f.read_text().replace("# ", "## ", 1).strip()]
+    ed.mkdir(exist_ok=True)
+    (ed / "report.md").write_text("\n".join(L) + "\n")
+    (ed / "report.json").write_text(json.dumps([dict(st, label=lb) for lb, st in states], indent=1))
+    print("\n".join(L))
+    return 0
+
+
+def cmd_gravity(cfg, od, name):
+    from bano_gate import gate_sim
+
+    d = od / "sim" / name
+    bad = gate_sim(cfg, name, "gravity")
+    runs = _runs(d)
+    L = [f"# Gravity step `{name}`: " + ("FAILED" if bad else "passed"), ""]
+    if (d / "result.npz").is_file():
+        h = runs["gravity_fixed_point"][-1]
+        L.append(f"- Distance to the pre CT shape after the correction: mean {h['mean_mm']:.2f}, p95 {h['p95_mm']:.2f}, max {h['max_mm']:.1f} mm.")
+        r = np.load(d / "result.npz")
+        g = geometry(od, json.loads((d / "checks.json").read_text())["mesh"], r["final"], r["rest"])
+    else:
+        g = None
+        if (d / "fail_state.npz").is_file():
+            z = np.load(d / "fail_state.npz")
+            if np.isfinite(z["x"]).all():
+                g = geometry(od, json.loads((d / "checks.json").read_text())["mesh"], z["x"], z["start"])
+    if g:
+        L.append(f"- {g['inverted']} inverted tets; {g['pen_nodes_over_1mm']} viscera nodes more than 1 mm inside the wall (max {g['pen_max_mm']:.1f} mm).")
+        L += [f"- inverted, {k}: {v}" for k, v in g["inverted_where"].items()]
+        if "pen_where" in g:
+            L.append(f"- nodes inside the wall: {g['pen_where']}")
+    if bad:
+        L += [f"- reason: {b}" for b in sorted(set(bad))]
+        if "inverse_gravity" in runs:
+            L.append(f"- inverse gravity: {runs['inverse_gravity']['status']}")
+        for h in runs.get("gravity_fixed_point", []):
+            L.append(f"- check it{h['iteration']}: {h['status']}, distance to the CT mean {h['mean_mm']:.2f} mm, max {h['max_mm']:.1f} mm")
+        fi = first_inversion(d, "inverse_gravity")
+        if fi:
+            L.append(f"- inverse gravity: {fi}")
+        L += ["- last log lines:", "```", *last_log(d, 5), "```", "- The contact run was not started. Nothing else was started."]
+    (od / "eval_final").mkdir(exist_ok=True)
+    (od / "eval_final" / f"gravity_{name}.md").write_text("\n".join(L) + "\n")
+    print("\n".join(L))
+    return 1 if bad else 0
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("what", choices=["table", "gravity"])
+    ap.add_argument("name", nargs="?", default="iw_gravity")
+    ap.add_argument("--config", default=None)
+    a = ap.parse_args()
+    cfg = load_config(a.config)
+    od = out_dir(cfg)
+    sys.exit(cmd_table(cfg, od) if a.what == "table" else cmd_gravity(cfg, od, a.name))
+
+
+if __name__ == "__main__":
+    main()

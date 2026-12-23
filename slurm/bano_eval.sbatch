@@ -1,0 +1,50 @@
+#!/bin/bash
+# Evaluation on the frozen masks (short job). Results in outputs/bano03/eval_final/, report in report.md there.
+# Usage: sbatch slurm/bano_eval.sbatch baseline                      surfaces + "do nothing" + table
+#        sbatch --dependency=afterany:<job> slurm/bano_eval.sbatch run <name>        one run (also a failed one) + table
+#        sbatch --dependency=afterany:<job> slurm/bano_eval.sbatch gravity <name> <contact job>
+#            diagnosis of the gravity step; if it failed, the waiting contact job is cancelled (it could never start)
+#SBATCH --job-name=bano_eval
+#SBATCH --output=outputs/bano03/logs/eval-%A.out
+#SBATCH --error=outputs/bano03/logs/eval-%A.err
+#SBATCH --time=0-01:00:00
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=16G
+
+cd "$SLURM_SUBMIT_DIR" || exit 1
+hostname
+source ~/miniforge3/etc/profile.d/conda.sh
+export OMP_NUM_THREADS=4
+RC=0
+case $1 in
+  baseline)
+    .venv/bin/python scripts/bano_eval.py surfaces --final || exit 1
+    .venv/bin/python scripts/bano_eval.py baseline --final || exit 1
+    ;;
+  run)
+    S=outputs/bano03/sim/$2/surfaces_final.npz
+    if [ -f "$S" ]; then
+      .venv/bin/python scripts/bano_eval.py sim --final --surfaces "$S" --name "$2" || RC=1
+    else
+      echo "no result of $2: only the state is reported"
+    fi
+    ;;
+  gravity)
+    conda activate sofa
+    if ! python scripts/bano_report.py gravity "$2"; then
+      echo "gravity step failed: cancelling the waiting job $3"
+      scancel --state=PENDING "$3"
+    elif squeue -h -j "$3" -o %r | grep -q DependencyNeverSatisfied; then
+      echo "the gravity job itself failed: cancelling the waiting job $3"
+      scancel --state=PENDING "$3"
+    fi
+    exit 0
+    ;;
+  *)
+    echo "unknown step $1"
+    exit 1
+    ;;
+esac
+conda activate sofa
+python scripts/bano_report.py table || RC=1
+exit $RC
