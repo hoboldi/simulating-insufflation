@@ -320,6 +320,20 @@ main cause of the failures. One change at a time:
    tets that touch the skin become wall (`relabel_skin_contact`, 5 tets). New check `inner_wall_nodes_on_skin` (now 0).
    No material value changed.
 
+4. **Pressure only, no gravity, on `contact_coarse_smooth3`: improved, still FAILED** (not a valid intermediate result):
+
+   | run | load reached | inverted at the end | viscera inside the wall |
+   |---|---|---|---|
+   | wall only, no contact (`s3_wallonly`, stops at the first inversion) | 1.0, stopped at t 1.3 s | 1 wall | - |
+   | uncoupled (`s3_p_unc_c1000`) | 1.0, stopped at step 103 | 17 wall, 4 viscera | max 2.4 mm, 13 nodes > 1 mm |
+   | exact (`s3_p_exact_c1000`, job 98031) | 1.0, full duration | 18 wall, 0 viscera | max 1.5 mm, 2 nodes > 1 mm |
+
+   All 18 tets of the exact run are in one spot of the lateral front wall that balloons after full load is reached.
+   The modelled wall is 9-11 mm there. On the pre CT the viscera block reaches into the abdominal wall at this spot
+   (image `thin_wall_spot_pre.png`, numbers in the local findings), so this is a segmentation error of the pre
+   regions. The regions were not changed (decision open).
+   The penetration comes from the 0.5 mm contact distance on decimated surfaces; next test: 1.0 mm (= initial gap).
+
 **Old status at the end of the session (2026-12-22 23:05): contact is not stable on the real pig yet.** (superseded by the second day, above) Solved: mesh
 defects (spikes, folds), missed contacts (cone filter), synthetic pressure test passes. Open: (a) the switch from
 the closed gravity state to contact (impact), (b) inverse gravity with contact (pinching at the front-cranial
