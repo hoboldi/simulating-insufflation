@@ -384,8 +384,12 @@ main cause of the failures. One change at a time:
    each, from the same gravity state: contact on both sides (`s3_full_twosided`), time step 0.01 s (`s3_full_dt01`).
 12. **Half time step** (`s3_full_dt01`, job 98048, dt 0.01 instead of 0.02 s): criteria NOT met, but the penetration drops
    from 18 to 4 nodes > 1 mm and from 7.9 to 2.1 mm. So the time step is a large part of the cause. Still 19 inverted tets
-   (17 in the wall at the thin spot, 2 in the viscera) and not at rest (p99 speed 7.1 mm/s). `s3_full_twosided` (job 98047)
-   was still running when this was written.
+   (17 in the wall at the thin spot, 2 in the viscera) and not at rest (p99 speed 7.1 mm/s).
+   **Contact on both sides** (`s3_full_twosided`, job 98047, dt 0.02 s, about 1 h 20 min instead of 18 min for the 12 mmHg
+   step): criteria NOT met. Aborted at t = 3.78 of 4 s because more than 20 tets were inverted (21: 17 wall, 4 viscera).
+   Penetration is the best of the three runs in number: 1 node > 1 mm, max 2.4 mm (one-sided: 18 nodes, 7.9 mm). No wall
+   node is more than 1 mm inside the viscera. So both the one-sided contact and the time step contribute. Not tested: both
+   changes together. Neither changes the thin wall spot. Both runs invert a few viscera tets that the first run did not.
 13. **Correction of the thin wall spot (approved by Adrian, images NOT approved yet, nothing recomputed).** nnInteractive
    on the pre CT only, started from the old mask (`"init"` in the prompt file, new in `bano_nnint.py`) plus 9 negative
    points in the front-left wall muscle. `scripts/bano_wallfix.py` takes only the wrong patch out of the old mask, adds
