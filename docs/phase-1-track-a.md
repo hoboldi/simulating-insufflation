@@ -291,7 +291,36 @@ C3 on the real pig (2026-12-22):
    and get pinched where it meets the diaphragm. Same pattern as C2 attempt 2 on the synthetic torso.
    State at `outputs/bano03/sim/full_contact_g/fail_state.npz`.
 
-**Status at the end of the session (2026-12-22 23:05): contact is not stable on the real pig yet.** Solved: mesh
+C3 on the real pig, second day (2026-12-23). Hypothesis to test: the uncoupled (mass-only) contact correction is the
+main cause of the failures. One change at a time:
+1. **Exact correction, time per step.** `LinearSolverConstraintCorrection` with `SparseLDLSolver`
+   (`parallelInverseProduct`, 12 threads). The cost is the dense contact matrix (contacts^2 x nodes), so the
+   collision surfaces are decimated (`insufflation/collision_surface.py`): the interface is decimated once (half-edge
+   collapses, kept nodes are FEM nodes) and the same coarse triangles are used on the wall side and the viscera side,
+   so the two coarse surfaces do not start inside each other. Models: triangles on the wall, points on the viscera
+   (one-sided; the checks now also count wall nodes inside the viscera, as information).
+
+   | collision nodes per side | contacts at the start | time per step | mean / p95 distance FEM nodes to coarse surface |
+   |---|---|---|---|
+   | 2012 (all FEM nodes) | - | > 100 s (2 threads, first step not finished) | 0 |
+   | 1071 (`--contact-nodes 1000`) | 1600 | 40 s (2 threads), 16 s (12 threads) | 0.36 / 1.7 mm |
+   | 828 (`600`, dist 6 mm, normal 75 deg) | 1270 | 7 s (12 threads, other node) | 0.54 / 2.2 mm |
+
+   The time drops quickly once the viscera leave the front wall (below 1 s per step at 270 contacts).
+2. **Pressure only, no gravity, on `contact_coarse_smooth2`: failed the same way with every correction** (step 44, load
+   0.96): uncoupled on the FEM surfaces 23 inverted tets, uncoupled on the coarse surfaces 23, exact 21. 21 of them are
+   in the *wall*. Control without any contact (`--wall-only`, same mesh): also breaks (211 inverted).
+   **Cause: holes in the wall.** The contact variant of `bano_mesh.py` skipped `make_slits`, which enforces a wall of
+   at least 2 voxels in the tied variant. 20 inner-wall nodes lay on the skin, along the thin lateral front wall.
+   So for the pressure load the hypothesis is **wrong**: the mesh was the cause. The exact correction does help the
+   contact itself: no inverted viscera tets (uncoupled: 2), 7 instead of 41 viscera nodes inside the wall.
+   Note: the earlier statement "the real geometry is not the problem" (point 1 of the first day) was based on a run
+   that stopped at load 0.35 and is wrong.
+3. **Mesh fix:** level `coarse_smooth3` = `coarse_smooth2` + `enforce_wall` (2 voxels, as in the tied variant) + viscera
+   tets that touch the skin become wall (`relabel_skin_contact`, 5 tets). New check `inner_wall_nodes_on_skin` (now 0).
+   No material value changed.
+
+**Old status at the end of the session (2026-12-22 23:05): contact is not stable on the real pig yet.** (superseded by the second day, above) Solved: mesh
 defects (spikes, folds), missed contacts (cone filter), synthetic pressure test passes. Open: (a) the switch from
 the closed gravity state to contact (impact), (b) inverse gravity with contact (pinching at the front-cranial
 corner). Both are large, fast motions of the viscera against the stiff diaphragm with the uncoupled (mass-only)
