@@ -7,6 +7,7 @@ Prompt file (JSON, voxel indices [i, j, k] of the full CT grid of that phase):
     {"objects": [{"name": "liver", "prompts": [
         {"type": "bbox",  "box": [[i1, i2], [j1, j2], [k, k + 1]], "positive": true, "why": "..."},
         {"type": "point", "ijk": [i, j, k], "positive": false, "why": "..."}]}]}
+An object may have "init": "<phase>_<region>" (name of a mask in seg/): prompts then correct that mask.
 Every object is segmented on its own (reset between objects); the region mask is the union of all objects.
 
 Modes
@@ -94,6 +95,10 @@ class Runner:
         hist = []
         for obj in spec["objects"]:
             self.session.reset_interactions()
+            if obj.get("init"):  # start from an existing mask of the same phase, e.g. to correct one spot
+                z = np.load(out_dir(self.cfg) / "seg" / f"{obj['init']}.npz")
+                assert (z["offset"] == self.offset).all() and z["mask"].shape == self.target.shape, "crop differs"
+                self.session.add_initial_seg_interaction(z["mask"].astype(np.uint8), run_prediction=False)
             for p in obj["prompts"]:
                 t0 = time.time()
                 if p["type"] == "point":

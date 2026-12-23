@@ -382,6 +382,21 @@ main cause of the failures. One change at a time:
    nodes near the wall), 10 had one. The entered nodes do not sit where the wall bulges towards the viscera. So the
    one-sided contact (point on triangle, no edges) is a likely part of the cause, but not proven. Two tests, one change
    each, from the same gravity state: contact on both sides (`s3_full_twosided`), time step 0.01 s (`s3_full_dt01`).
+12. **Half time step** (`s3_full_dt01`, job 98048, dt 0.01 instead of 0.02 s): criteria NOT met, but the penetration drops
+   from 18 to 4 nodes > 1 mm and from 7.9 to 2.1 mm. So the time step is a large part of the cause. Still 19 inverted tets
+   (17 in the wall at the thin spot, 2 in the viscera) and not at rest (p99 speed 7.1 mm/s). `s3_full_twosided` (job 98047)
+   was still running when this was written.
+13. **Correction of the thin wall spot (approved by Adrian, images NOT approved yet, nothing recomputed).** nnInteractive
+   on the pre CT only, started from the old mask (`"init"` in the prompt file, new in `bano_nnint.py`) plus 9 negative
+   points in the front-left wall muscle. `scripts/bano_wallfix.py` takes only the wrong patch out of the old mask, adds
+   nothing and writes new files; the masks in use are unchanged. No post CT and no manual labels were used.
+   Finding: the spot is the middle of one connected leak (213 mL of wall counted as viscera, up to 25 mm deep, with a
+   straight cut edge that looks like a tile border of the automatic segmentation). Two versions: `wallfix_narrow` (only
+   the spot, 110 mL) and `wallfix_wide` (the whole leak, 213 mL). Wall at the spot: 7 mm before, 22-28 mm after. The narrow
+   version leaves steps at its border and a 6-7 mm wall directly cranial of it.
+   Control: an independent nnInteractive mask with new boxes (`wallcheck_d`, never used in the model) gives nearly the
+   same inner wall. It shows the same type of mistake at other places (listed in the local findings, NOT changed). One of
+   them lies exactly where the worst nodes went through the wall in point 11.
 
 **Old status at the end of the session (2026-12-22 23:05): contact is not stable on the real pig yet.** (superseded by the second day, above) Solved: mesh
 defects (spikes, folds), missed contacts (cone filter), synthetic pressure test passes. Open: (a) the switch from
