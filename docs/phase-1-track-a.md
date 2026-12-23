@@ -368,7 +368,20 @@ main cause of the failures. One change at a time:
    the CT mean 1.61, p95 3.87, max 5.97 mm (tied: mean 0.60, max 2.16 mm). At rest by our limit (p99 speed 1.2 mm/s), with
    two caveats: the max displacement still creeps by about 0.1 mm in the last 0.3 s, and the maximum speed over all nodes
    stays at about 19 mm/s, so a few nodes jitter. With the coarse surface, it1 still had 8 nodes > 1 mm (max 7.2 mm), so
-   the collision surface must stay close to the FEM surface. The 12 mmHg step is running.
+   the collision surface must stay close to the FEM surface.
+11. **First full run with contact: 12 mmHg reached, but criteria NOT met** (`s3_full_exact_fine`, job 98044). Two
+   separate failures:
+   - 15 inverted tets, all in the wall and all at the thin wall spot of the segmentation (as in points 4 and 5).
+   - 18 viscera nodes > 1 mm inside the wall, max 7.9 mm, all in the cranial region at the diaphragm and its corner with
+     the front wall, about 100 mm away from the thin spot. They enter during the ramp (first node > 1 mm at t = 1.4 s).
+   Not fully at rest either: p99 speed 2.9 mm/s, max 12.9 mm motion of single nodes in the last 0.5 s (median 0.15 mm).
+   Evaluation against the post CT, **only for orientation, the run failed its checks** (`bano_table_contact.py`):
+   surface distances, gas volume and front lift are in the local findings.
+   Why nodes pass through the wall: 13 of the 18 are collision nodes, so a missing node is not the main reason. Of the
+   23 collision nodes that ever entered, 13 had no wall triangle to project onto in the frame before (12 % for the other
+   nodes near the wall), 10 had one. The entered nodes do not sit where the wall bulges towards the viscera. So the
+   one-sided contact (point on triangle, no edges) is a likely part of the cause, but not proven. Two tests, one change
+   each, from the same gravity state: contact on both sides (`s3_full_twosided`), time step 0.01 s (`s3_full_dt01`).
 
 **Old status at the end of the session (2026-12-22 23:05): contact is not stable on the real pig yet.** (superseded by the second day, above) Solved: mesh
 defects (spikes, folds), missed contacts (cone filter), synthetic pressure test passes. Open: (a) the switch from

@@ -11,9 +11,10 @@ VARA = sys.argv[2] if len(sys.argv) > 2 else 'full_contact_g_pvisc'
 rows = [('baseline_pre', 'do nothing (pre CT surfaces)', None, None),
         ('full_smooth2', 'Bano, tied (stage 4 main run)', 'full_smooth2', 'tied_coarse_smooth2'),
         ('full_smooth2_pvisc2', 'A, tied [deviation]', 'full_smooth2_pvisc2', 'tied_coarse_smooth2'),
-        (MAIN, '**Bano with contact** (12 mmHg on free inner wall)', MAIN, 'contact_coarse_smooth2'),
-        (VARA, '**A with contact** [deviation]', VARA, 'contact_coarse_smooth2')]
+        (MAIN, '**Bano with contact** (12 mmHg on free inner wall)', MAIN, None),
+        (VARA, '**A with contact** [deviation]', VARA, None)]
 def inside(sim, mesh):
+    mesh = mesh or json.load(open(f'outputs/bano03/sim/{sim}/checks.json'))['mesh']
     m = np.load(f'outputs/bano03/mesh/{mesh}.npz'); t, lab = m['tets'], m['tet_label']
     fa, fw = m['crack_free_abdo'], m['crack_free_wall']; aw = m['crack_attached_wall']
     x = np.load(f'outputs/bano03/sim/{sim}/result.npz')['final']
