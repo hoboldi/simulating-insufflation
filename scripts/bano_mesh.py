@@ -51,6 +51,8 @@ def main():
         vol = M.make_slits(vol, a.variant)
     else:
         mp = dict(mp)
+        if mp.get("enforce_wall"):  # wall >= 2 voxels, as in the tied variant (missing before: holes in the wall)
+            vol = M.make_slits(vol, "tied")
         mp["_tied_fn"] = tied_area(cfg, a.synthetic, origin)
         mp["contact_gap_mm"] = float(cfg.get("contact", {}).get("gap_mm", 1.0))
     log = str(sub(cfg, "logs", f"cgal_{name}.log"))
@@ -88,6 +90,12 @@ def main():
             flags.append(f"volume {nm} off by {100 * v['rel_diff']:.1f} %")
     if rep["non_positive_tets"]:
         flags.append("degenerate tets")
+    if m["crack_faces"]:
+        iw = np.concatenate([m["crack_faces"]["free_wall"].ravel(), m["crack_faces"]["attached_wall"].ravel()]) \
+            if "attached_wall" in m["crack_faces"] else m["crack_faces"]["free_wall"].ravel()
+        rep["inner_wall_nodes_on_skin"] = int(len(np.intersect1d(iw, s["skin"])))
+        if rep["inner_wall_nodes_on_skin"] and a.variant == "contact":
+            flags.append(f"{rep['inner_wall_nodes_on_skin']} inner wall nodes on the skin (holes in the wall)")
     if rep["shared_boundary_vertices"]:
         flags.append(f"{rep['shared_boundary_vertices']} vertices shared between boundary components")
     rep["flags"] = flags

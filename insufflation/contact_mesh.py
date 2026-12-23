@@ -90,6 +90,17 @@ def relabel_islands(tets, lab, max_iter: int = 20):
     return lab, changed_total
 
 
+def relabel_skin_contact(tets, lab):
+    """Abdominal-viscera tets with a node on the outer boundary become wall: with a thin wall (2 voxels) and larger
+    cells, the centroid label can put a viscera tet on the skin, i.e. a hole in the wall. Returns lab, count."""
+    f, _, other = face_adjacency(tets)
+    outer = np.unique(f[other < 0])
+    hit = (lab == ABDO) & np.isin(tets, outer).any(1)
+    lab = lab.copy()
+    lab[hit] = WALL
+    return lab, int(hit.sum())
+
+
 def relabel_spikes(pts, tets, lab, fold_dot: float = 0.0, max_fold_tets: int = 3, max_iter: int = 20):
     """Relabel tets that poke into the other body and thin folds of the viscera surface (see module docstring).
     Returns lab, number of changed tets."""

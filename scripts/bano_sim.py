@@ -152,6 +152,15 @@ def main():
     ap.add_argument("--collision-normal", type=float, default=None, help="override contact.collision_normal_deg")
     ap.add_argument("--contact-models-wall", default=None, help="collision models of the wall side, e.g. Triangle")
     ap.add_argument("--contact-models-visc", default=None, help="collision models of the viscera side, e.g. Point")
+    ap.add_argument("--gravity-ramp", type=float, default=None, help="ramp of the gravity steps in s (default: --ramp)")
+    ap.add_argument("--gravity-settle", type=float, default=None, help="hold time of the gravity steps in s")
+    ap.add_argument("--gravity-start", default="rest", choices=["rest", "ct"],
+                    help="start of the gravity check: rest = gravity-free shape, gravity ramped (stage 4); ct = CT shape "
+                         "with full gravity (close to equilibrium, no large motion, bodies do not overlap)")
+    ap.add_argument("--gravity-method", default="inverse", choices=["inverse", "forward"],
+                    help="first guess of the gravity-free shape: inverse = Bano (-g on the CT shape); forward = "
+                         "DEVIATION: 2 CT - x(+g on the CT shape), the viscera are never pushed to the front wall")
+    ap.add_argument("--rest-from", default=None, help="skip the first guess: take rest_inverse_gravity.npy of this run")
     ap.add_argument("--rayleigh-mass", type=float, default=None, help="override sim.rayleigh_mass (damping)")
     ap.add_argument("--rayleigh-stiffness", type=float, default=None, help="override sim.rayleigh_stiffness")
     ap.add_argument("--stop-speed", type=float, default=None,
@@ -296,24 +305,39 @@ def main():
         if close and a.contact:
             log("contact run: inverse gravity and gravity check with the cut CLOSED (viscera tied); contact from the "
                 "insufflation step on [A]")
-        r = S.run(mc, sc, rest=x_ct, start=x_ct, gravity_vec=-g, gravity_ramp=True, pressure_pa=0.0,
-                  duration_s=dur, ramp_s=sc["ramp_s"], label="inverse gravity", log=log)
-        summary["runs"]["inverse_gravity"] = {k: r[k] for k in ("status", "seconds", "checks")}
-        if r["status"] != "ok":
-            log(f"STOP: inverse gravity failed: {r['checks']['flags']}")
-            np.savez_compressed(d / "fail_state.npz", x=r["final"], start=x_ct, frames=r["frames"])
-            save_json(d / "checks.json", summary)
-            return
-        save_json(d / "diag_inverse_gravity.json", r["diag"])
-        rest = r["final"]
-        np.save(d / "rest_inverse_gravity.npy", rest)
+        g_ramp = a.gravity_ramp if a.gravity_ramp is not None else sc["ramp_s"]
+        g_dur = g_ramp + a.gravity_settle if a.gravity_settle is not None else g_ramp + dur - sc["ramp_s"]
+        if a.rest_from:
+            rest = np.load(out_dir(cfg) / "sim" / a.rest_from / "rest_inverse_gravity.npy")
+            assert rest.shape == x_ct.shape, "mesh differs"
+            summary["rest_from"] = a.rest_from
+        else:
+            sign = -1.0 if a.gravity_method == "inverse" else 1.0
+            r = S.run(mc, sc, rest=x_ct, start=x_ct, gravity_vec=sign * g, gravity_ramp=True, pressure_pa=0.0,
+                      duration_s=g_dur, ramp_s=g_ramp, label=f"{a.gravity_method} gravity", log=log)
+            summary["runs"]["inverse_gravity"] = {k: r[k] for k in ("status", "seconds", "checks")}
+            summary["gravity_method"] = a.gravity_method
+            save_json(d / "diag_inverse_gravity.json", r["diag"])
+            log(f"{a.gravity_method} gravity: status {r['status']}, checks {r['checks']}")
+            if r["status"] != "ok":
+                log(f"STOP: {a.gravity_method} gravity failed: {r['checks']['flags']}")
+                np.savez_compressed(d / "fail_state.npz", x=r["final"], start=x_ct, frames=r["frames"])
+                save_json(d / "checks.json", summary)
+                return
+            rest = r["final"] if a.gravity_method == "inverse" else 2 * x_ct - r["final"]
+            np.save(d / "rest_inverse_gravity.npy", rest)
+        save_json(d / "checks.json", summary)
         if "dup2orig" in mc:
             off = x_ct - x_ct[mc["dup2orig"]]  # viscera-side duplicates keep their gap offset (0 elsewhere)
             rest = rest[mc["dup2orig"]] + (off if a.contact else 0.0)
         hist = []
         for it in range(sc["gravity_fixed_point_iters"] + 1):
-            rg = S.run(mc, sc, rest=rest, start=rest, gravity_vec=g, gravity_ramp=True, pressure_pa=0.0,
-                       duration_s=dur, ramp_s=sc["ramp_s"], label=f"gravity check it{it}", log=log)
+            from_ct = a.gravity_start == "ct"
+            if from_ct:
+                bad = int((np.sign(S.tet_volumes(rest, mc["tets"])) != np.sign(S.tet_volumes(x_ct, mc["tets"]))).sum())
+                log(f"gravity check it{it}: rest shape has {bad} inverted tets (against the CT mesh)")
+            rg = S.run(mc, sc, rest=rest, start=x_ct if from_ct else rest, gravity_vec=g, gravity_ramp=not from_ct,
+                       pressure_pa=0.0, duration_s=g_dur, ramp_s=g_ramp if not from_ct else 0.0, label=f"gravity check it{it}", log=log)
             xg_full = rg["final"][mc["dup2orig"]] if "dup2orig" in mc else rg["final"]
             err = np.linalg.norm(xg_full - x_ct, axis=1)
             hist.append({"iteration": it, "status": rg["status"], "mean_mm": float(err.mean()),
@@ -326,6 +350,9 @@ def main():
                 break
             if it < sc["gravity_fixed_point_iters"]:
                 rest = rest - (x_g - x_ct)
+            np.save(d / f"gravity_state_it{it}.npy", x_g)
+            summary["runs"]["gravity_fixed_point"] = hist
+            save_json(d / "checks.json", summary)
         summary["runs"]["gravity_fixed_point"] = hist
         start = x_g
         np.save(d / "rest.npy", rest)
