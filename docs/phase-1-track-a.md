@@ -445,9 +445,10 @@ main cause of the failures. One change at a time:
    |---|---|---|
    | 98065 | gravity with contact, `iw_gravity` | running |
    | 98066 | 12 mmHg with contact, `iw_contact` | only if 98065 passes |
-   | 98067 | bonded run, `iw_tied` | running |
+   | 98067 | bonded run, `iw_tied` | done; just missed the rest rule (p99 motion 0.12 mm, limit 0.1) |
    | 98073 | frozen surfaces + "do nothing" | done |
-   | 98074 | evaluation of `iw_tied` + table | when 98067 ends (also if failed) |
+   | 98074 | evaluation of `iw_tied` + table | done |
+   | 98077 / 98078 | `iw_tied_rest`: same gravity state and settings, pressure held longer; evaluation | done, at rest after 3.0 s (p99 motion 0.03 mm), 0 inverted; same metrics as `iw_tied`. **This is the bonded run in the table** |
    | 98075 | check of the gravity step; if it failed: short diagnosis, cancels 98066, starts nothing new | when 98065 ends |
    | 98076 | evaluation of `iw_contact` + table | when 98066 ends (also if failed or cancelled) |
 

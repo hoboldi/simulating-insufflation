@@ -28,7 +28,7 @@ from insufflation.sim.sofa_scene import penetration_depth, tet_volumes  # noqa: 
 REST_MM = 0.1
 SURF = ("skin", "inner_wall", "abdominal_viscera")
 MATERIAL = {1: "wall", 2: "diaphragm", 3: "abdominal viscera", 4: "thoracic viscera"}
-RUNS = (("baseline_pre", '"Do nothing" (pre CT surfaces)'), ("iw_tied", "Bano, viscera bonded to the wall"),
+RUNS = (("baseline_pre", '"Do nothing" (pre CT surfaces)'), ("iw_tied_rest", "Bano, viscera bonded to the wall"),
         ("iw_contact", "Bano with contact"))
 
 
