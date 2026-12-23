@@ -362,6 +362,13 @@ main cause of the failures. One change at a time:
    saved states. Job 98034 was cancelled at t = 1.3 s of it1; job 98044 (`s3_full_exact_fine`, 8 h limit) repeats it1 with
    2 s hold time (the coarse run is static after about 1.5 s) and goes on to 12 mmHg on the inner wall. Verified: the
    resumed run gives the same values as 98034 at t = 0.1 and 0.2 s.
+10. **Gravity steps with contact: criteria met** (check it1 of `s3_full_exact_fine`, job 98044). 0 inverted tets, 0 viscera
+   nodes inside the wall and 0 wall nodes inside the viscera. Confirmed by a separate point-in-tet test on all 2 x 1959
+   interface nodes; the smallest node-to-wall gap is 0.38 mm, the median 1.02 mm (contact distance 1.0 mm). Distance to
+   the CT mean 1.61, p95 3.87, max 5.97 mm (tied: mean 0.60, max 2.16 mm). At rest by our limit (p99 speed 1.2 mm/s), with
+   two caveats: the max displacement still creeps by about 0.1 mm in the last 0.3 s, and the maximum speed over all nodes
+   stays at about 19 mm/s, so a few nodes jitter. With the coarse surface, it1 still had 8 nodes > 1 mm (max 7.2 mm), so
+   the collision surface must stay close to the FEM surface. The 12 mmHg step is running.
 
 **Old status at the end of the session (2026-12-22 23:05): contact is not stable on the real pig yet.** (superseded by the second day, above) Solved: mesh
 defects (spikes, folds), missed contacts (cone filter), synthetic pressure test passes. Open: (a) the switch from
