@@ -71,7 +71,7 @@ def cmd_build(cfg, a):
     rc = cfg["regions"]
     w = load_work(cfg, "pre")
     abdo = np.zeros(w["body"].shape, bool)
-    for r in rc.get("abdo_masks", ["abdominal_viscera"]):
+    for r in ([a.seg] if a.seg else rc.get("abdo_masks", ["abdominal_viscera"])):
         m = seg_work(cfg, "pre", r)
         if m is not None:
             abdo |= m
@@ -90,21 +90,21 @@ def cmd_build(cfg, a):
     chk = R.check_regions(labels, w)
     chk["build_log"] = log
     g = w["grid"]
-    np.savez_compressed(sub(cfg, "regions", "labels_pre.npz"), labels=labels, shape=np.array(g.shape),
+    np.savez_compressed(sub(cfg, "regions", f"labels_pre{a.suffix}.npz"), labels=labels, shape=np.array(g.shape),
                         spacing=g.spacing, origin=g.origin)
-    save_json(sub(cfg, "regions", "checks_pre.json"), chk)
+    save_json(sub(cfg, "regions", f"checks_pre{a.suffix}.json"), chk)
     print(json.dumps(chk, indent=1))
     masks = R.region_masks_for_render(labels)
     masks.pop("wall")
     outl = {"BM 23": (w["label23"], (255, 230, 0))} if "label23" in w else {}
     if "label24" in w:
         outl["BM 24"] = (w["label24"], (0, 255, 0))
-    R.render_overlays(w["ct"], g, masks, sub(cfg, "png", "regions_pre.png"), "pre regions (wall = rest of body)",
+    R.render_overlays(w["ct"], g, masks, sub(cfg, "png", f"regions_pre{a.suffix}.png"), "pre regions (wall = rest of body)",
                       n_slices=7, outlines=outl, extent=(np.zeros(3, int), np.array(labels.shape) - 1))
     # zoom on the diaphragm
     dz = np.argwhere(labels == 2)
     if len(dz):
-        R.render_overlays(w["ct"], g, masks, sub(cfg, "png", "regions_pre_diaphragm.png"), "pre regions, diaphragm zone",
+        R.render_overlays(w["ct"], g, masks, sub(cfg, "png", f"regions_pre_diaphragm{a.suffix}.png"), "pre regions, diaphragm zone",
                           n_slices=7, outlines=outl, extent=(dz.min(0), dz.max(0)))
 
 
@@ -115,7 +115,7 @@ def cmd_build_post(cfg, a):
     g = w["grid"]
     sp = g.spacing
     body = w["body"]
-    abdo = seg_work(cfg, "post", "abdominal_viscera")
+    abdo = seg_work(cfg, "post", a.seg or "abdominal_viscera")
     lim = rc.get("pelvic_limit_z_mm")
     cranial = np.ones(body.shape, bool)
     if lim is not None:
@@ -140,12 +140,12 @@ def cmd_build_post(cfg, a):
     vox_ml = float(np.prod(sp)) / 1000
     info = {"gas_cavity_ml": float(cavity_gas.sum() * vox_ml), "abdo_ml": float(abdo.sum() * vox_ml),
             "abdominal_cavity_ml": float(cavity.sum() * vox_ml), "body_ml": float(body.sum() * vox_ml)}
-    np.savez_compressed(sub(cfg, "regions", "post_eval.npz"), abdo=abdo, cavity=cavity, gas=cavity_gas, body=body,
+    np.savez_compressed(sub(cfg, "regions", f"post_eval{a.suffix}.npz"), abdo=abdo, cavity=cavity, gas=cavity_gas, body=body,
                         shape=np.array(g.shape), spacing=sp, origin=g.origin)
-    save_json(sub(cfg, "regions", "checks_post.json"), info)
+    save_json(sub(cfg, "regions", f"checks_post{a.suffix}.json"), info)
     print(json.dumps(info, indent=1))
     R.render_overlays(w["ct"], g, {"abdo viscera": (abdo, COL["abdo"]), "gas cavity": (cavity_gas, COL["gas"])},
-                      sub(cfg, "png", "regions_post.png"), "post (evaluation only): abdominal viscera + gas cavity",
+                      sub(cfg, "png", f"regions_post{a.suffix}.png"), "post (evaluation only): abdominal viscera + gas cavity",
                       n_slices=7, outlines={"abdominal cavity": (cavity, (255, 255, 255))},
                       extent=(np.zeros(3, int), np.array(body.shape) - 1))
 
@@ -159,6 +159,8 @@ def main():
     ap.add_argument("--tag", default="it1")
     ap.add_argument("--n", type=int, default=6)
     ap.add_argument("--full", action="store_true")
+    ap.add_argument("--seg", default=None, help="build / build_post: use this abdominal mask of seg/ instead")
+    ap.add_argument("--suffix", default="", help="build / build_post: suffix of the output files, e.g. _innerwall")
     a = ap.parse_args()
     cfg = load_config(a.config)
     {"overview": cmd_overview, "request": cmd_request, "show": cmd_show, "build": cmd_build,

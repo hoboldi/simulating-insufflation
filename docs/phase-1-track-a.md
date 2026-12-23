@@ -401,6 +401,14 @@ main cause of the failures. One change at a time:
    Control: an independent nnInteractive mask with new boxes (`wallcheck_d`, never used in the model) gives nearly the
    same inner wall. It shows the same type of mistake at other places (listed in the local findings, NOT changed). One of
    them lies exactly where the worst nodes went through the wall in point 11.
+14. **Inner wall correction of both masks (images NOT approved yet, nothing recomputed).** Adrian approved the complete version
+   of point 13 and asked for all listed places plus the post CT, which is our ground truth. Rule: the boundary follows the
+   inner side of the abdominal wall as visible in the same CT. `scripts/bano_innerwall.py`: majority of three nnInteractive
+   masks (old, old corrected with points in the wall, independent with new boxes); at the psoas the corrected mask decides
+   alone; kidneys and bladder are own objects and are kept. Each CT is judged alone, without manual labels or simulation.
+   The post mask had the same mistake (left flank up to the skin, back muscles, pelvic muscles) and cut off parts of the
+   kidneys. `bano_regions.py build` and `build_post` got `--seg` and `--suffix`, so the old files stay as they are. All
+   results before this point use the old masks and must not be compared with later ones.
 
 **Old status at the end of the session (2026-12-22 23:05): contact is not stable on the real pig yet.** (superseded by the second day, above) Solved: mesh
 defects (spikes, folds), missed contacts (cone filter), synthetic pressure test passes. Open: (a) the switch from
