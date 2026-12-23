@@ -166,6 +166,7 @@ def run(mesh: dict, cfg_sim: dict, *, rest: np.ndarray, start: np.ndarray, gravi
     frames, times, diag = [p0.astype(np.float32)], [0.0], []
     t_wall = time.time()
     status = "ok"
+    n_win, window, motion = max(1, int(round(0.5 / dt))), [], None
     for step in range(1, n_steps + 1):
         t = step * dt
         s = ramp(t)
@@ -217,6 +218,21 @@ def run(mesh: dict, cfg_sim: dict, *, rest: np.ndarray, start: np.ndarray, gravi
                 frames.append(x.astype(np.float32))
                 times.append(t)
             break
+        # rest measured by the real motion over a window (single nodes jitter in contact, their speed never drops)
+        window.append(x.copy())
+        if len(window) > n_win:
+            mv = np.linalg.norm(x - window.pop(0), axis=1)
+            motion = {"window_s": round(n_win * dt, 3), "p50": float(np.median(mv)), "p99": float(np.percentile(mv, 99)),
+                      "max": float(mv.max())}
+            stop_m = float(cfg_sim.get("stop_motion_mm", 0.0))
+            if step % (5 * record_every) == 0:
+                log(f"[{label}] motion over {n_win * dt:.1f} s: p50 {motion['p50']:.3f} p99 {motion['p99']:.3f} max {motion['max']:.3f} mm")
+            if stop_m > 0 and pressure_pa != 0.0 and t >= ramp_s + 2.0 and motion["p99"] < stop_m:
+                log(f"[{label}] at rest (p99 motion {motion['p99']:.3f} mm over {n_win * dt:.1f} s) at t={t:.2f}s, stopped early")
+                if times[-1] != t:
+                    frames.append(x.astype(np.float32))
+                    times.append(t)
+                break
         if d["max_disp"] > cfg_sim["checks"]["max_disp_mm"]:
             status = f"displacement {d['max_disp']:.0f} mm > limit at step {step}"
             break
@@ -226,6 +242,7 @@ def run(mesh: dict, cfg_sim: dict, *, rest: np.ndarray, start: np.ndarray, gravi
     res = {"final": x, "frames": np.array(frames), "times": np.array(times), "diag": diag, "status": status,
            "seconds": round(time.time() - t_wall, 1), "final_speed_max": float(np.linalg.norm(v, axis=1).max()) if np.all(np.isfinite(v)) else float("nan")}
     res["checks"] = checks(mesh, rest, p0, x, v, cfg_sim, status)
+    res["checks"]["motion_mm"] = motion
     return res
 
 

@@ -401,7 +401,7 @@ main cause of the failures. One change at a time:
    Control: an independent nnInteractive mask with new boxes (`wallcheck_d`, never used in the model) gives nearly the
    same inner wall. It shows the same type of mistake at other places (listed in the local findings, NOT changed). One of
    them lies exactly where the worst nodes went through the wall in point 11.
-14. **Inner wall correction of both masks (images NOT approved yet, nothing recomputed).** Adrian approved the complete version
+14. **Inner wall correction of both masks (pre mask approved by Adrian, post mask not yet).** Adrian approved the complete version
    of point 13 and asked for all listed places plus the post CT, which is our ground truth. Rule: the boundary follows the
    inner side of the abdominal wall as visible in the same CT. `scripts/bano_innerwall.py`: majority of three nnInteractive
    masks (old, old corrected with points in the wall, independent with new boxes); at the psoas the corrected mask decides
@@ -409,6 +409,18 @@ main cause of the failures. One change at a time:
    The post mask had the same mistake (left flank up to the skin, back muscles, pelvic muscles) and cut off parts of the
    kidneys. `bano_regions.py build` and `build_post` got `--seg` and `--suffix`, so the old files stay as they are. All
    results before this point use the old masks and must not be compared with later ones.
+15. **Rerun with the corrected pre masks (job chain, runs without a session).** `slurm/bano_step.sbatch` runs one step and then
+   its gate (`scripts/bano_gate.py`); a failed gate fails the job, so `afterok` stops the chain. Before, `bano_sim.py` ended
+   with exit code 0 also after a failed run. Steps:
+   - mesh: `mesh _innerwall _iw contact:coarse_smooth3 tied:coarse_smooth2` (new names, old meshes are kept);
+   - `iw_gravity`: as `s3_g_exact_fine` (one-sided contact, dt 0.02 s: these settings met all criteria in point 10);
+   - `iw_contact`: 12 mmHg on the inner wall, contact on both sides AND dt 0.01 s, ramp 2 s, hold 2 to 10 s;
+   - `iw_tied`: the tied comparison run with the flags of `full_smooth2`.
+   New rest criterion for the hold (`--stop-motion 0.1`): stop when 99 % of the nodes moved less than 0.1 mm in the last
+   0.5 s. The old one (every node slower than 0.2 mm/s) is never reached in contact because single nodes jitter.
+   Stiffness values, 12 mmHg and the pressure area are unchanged. Attachment checked on the new mesh: 2 patches, 301 cm2 (old
+   270), median 1.7 and max 9.9 mm from the kidneys, all kidney voxels inside the viscera region, psoas outside.
+   Evaluation and "do nothing" wait for the approval of the post mask.
 
 **Old status at the end of the session (2026-12-22 23:05): contact is not stable on the real pig yet.** (superseded by the second day, above) Solved: mesh
 defects (spikes, folds), missed contacts (cone filter), synthetic pressure test passes. Open: (a) the switch from

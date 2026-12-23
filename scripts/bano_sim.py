@@ -167,6 +167,9 @@ def main():
     ap.add_argument("--rayleigh-stiffness", type=float, default=None, help="override sim.rayleigh_stiffness")
     ap.add_argument("--stop-speed", type=float, default=None,
                     help="stop a load step early once all nodes are slower than this (mm/s) for 5 steps at full load")
+    ap.add_argument("--stop-motion", type=float, default=None,
+                    help="insufflation: stop early at full load once 99 %% of the nodes moved less than this (mm) over "
+                         "the last 0.5 s, but hold the full load for at least 2 s")
     ap.add_argument("--threads", type=int, default=None, help="threads of the exact contact correction")
     ap.add_argument("--contact-alarm", type=float, default=None, help="override contact.alarm_mm")
     ap.add_argument("--contact-dist", type=float, default=None, help="override contact.contact_mm")
@@ -226,6 +229,8 @@ def main():
         sc["rayleigh_stiffness"] = a.rayleigh_stiffness
     if a.stop_speed is not None:
         sc["stop_speed_mm_s"] = a.stop_speed
+    if a.stop_motion is not None:
+        sc["stop_motion_mm"] = a.stop_motion
     if a.no_pressure_tangent:
         sc["pressure_tangent_stiffness"] = False
     if a.fp_iters is not None:

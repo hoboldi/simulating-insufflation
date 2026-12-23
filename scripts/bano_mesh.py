@@ -27,17 +27,19 @@ def main():
     ap.add_argument("--variant", default="tied", choices=["tied", "separate", "contact"])
     ap.add_argument("--level", default="coarse")
     ap.add_argument("--synthetic", action="store_true")
+    ap.add_argument("--labels-suffix", default="", help="use regions/labels_pre<suffix>.npz")
+    ap.add_argument("--tag", default="", help="appended to the mesh name (keeps older meshes)")
     a = ap.parse_args()
     cfg = load_config(a.config)
     mp = cfg["mesh"][a.level]
     vox = float(mp["voxel_mm"])
-    name = ("synthetic_" if a.synthetic else "") + f"{a.variant}_{a.level}"
+    name = ("synthetic_" if a.synthetic else "") + f"{a.variant}_{a.level}{a.tag}"
     t0 = time.time()
     if a.synthetic:
         vol, origin = M.synthetic_torso(vox)
         zcut = (origin[2], origin[2] + (vol.shape[2] - 1) * vox)
     else:
-        z = np.load(out_dir(cfg) / "regions" / "labels_pre.npz")
+        z = np.load(out_dir(cfg) / "regions" / f"labels_pre{a.labels_suffix}.npz")
         lab, sp, org = z["labels"], z["spacing"], z["origin"]
         ka = np.nonzero((lab == M.ABDO).any((0, 1)))[0]
         z_lo = org[2] + ka.min() * sp[2] - cfg["mesh"].get("caudal_margin_mm", 30.0)
@@ -61,7 +63,7 @@ def main():
     p, t, lab = m["points"], m["tets"], m["tet_label"]
     tv = M.tet_volumes(p, t)
     mp.pop("_tied_fn", None)
-    rep = {"name": name, "seconds": round(time.time() - t0, 1), "nodes": int(len(p)), "tets": int(len(t)),
+    rep = {"name": name, "labels": f"labels_pre{a.labels_suffix}", "seconds": round(time.time() - t0, 1), "nodes": int(len(p)), "tets": int(len(t)),
            "flipped_fixed": m["n_flipped"], "crack": m["crack"],
            "skin_protrusion_voxels_removed": n_removed, "skin_protrusion_ml_removed": n_removed * vox ** 3 / 1000, "non_positive_tets": int((tv <= 1e-9).sum()), "zcut": zcut,
            "volume_check": {}, "boundary_components": m["components"],
