@@ -349,6 +349,9 @@ main cause of the failures. One change at a time:
    correction is uncoupled): inverse gravity fails at step 30 (load 0.10) with 25 inverted tets and 7.5 mm penetration;
    the exact correction reaches full load with 0 inverted. So for the **gravity steps the hypothesis is confirmed**, for
    pressure only it is not (points 2 and 4: mesh and segmentation).
+   Gravity checks of `s3_g_exact` (start from the CT shape, 0 inverted, p99 speed 0.4 / 1.7 mm/s): distance of the
+   gravity state to the CT mean 3.59 -> 1.40 mm, max 21.5 -> 7.9 mm (tied: 0.60 / 2.16 mm), so the fixed point works with
+   contact too. Penetration criterion NOT met: 31 -> 8 nodes > 1 mm, but max 3.3 -> 7.2 mm (coarse collision surface).
 8. Decision (Adrian): the pre regions stay as they are for now; decide on the thin wall spot after the full run
    (`s3_full_exact_fine`, gravity state from `s3_g_exact_fine`, then 12 mmHg on the inner wall).
 
