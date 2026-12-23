@@ -133,7 +133,15 @@ def cmd_build_post(cfg, a):
     thor = seg_work(cfg, "post", "lungs")
     if thor is not None:
         cavity_gas &= ~thor
-    abdo = abdo & body & ~cavity_gas
+    loops = np.zeros(body.shape, bool)
+    for r in a.loops:  # gas-filled bowel loops that float in the CO2: viscera, not gas cavity
+        loops |= seg_work(cfg, "post", r)
+    loops &= body & cranial
+    cavity_gas &= ~loops
+    lab, n = ndimage.label(cavity_gas)  # drop pockets cut off by the loops (gas inside the thin bowel wall)
+    if n > 1:
+        cavity_gas = lab == (1 + int(np.argmax(np.bincount(lab.ravel())[1:])))
+    abdo = (abdo | loops) & body & ~cavity_gas
     abdo = R.largest_component(R.fill_holes_3d_and_slices(ndimage.binary_closing(abdo, R.ball(3.0 / sp))) & ~cavity_gas)
     cavity = R.fill_holes_3d_and_slices(ndimage.binary_closing(cavity_gas | abdo, R.ball(3.0 / sp)))
     cavity = R.largest_component(cavity & body & cranial)
@@ -161,6 +169,7 @@ def main():
     ap.add_argument("--full", action="store_true")
     ap.add_argument("--seg", default=None, help="build / build_post: use this abdominal mask of seg/ instead")
     ap.add_argument("--suffix", default="", help="build / build_post: suffix of the output files, e.g. _innerwall")
+    ap.add_argument("--loops", nargs="*", default=[], help="build_post: masks of gas-filled bowel loops in the CO2")
     a = ap.parse_args()
     cfg = load_config(a.config)
     {"overview": cmd_overview, "request": cmd_request, "show": cmd_show, "build": cmd_build,

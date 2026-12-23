@@ -422,6 +422,17 @@ main cause of the failures. One change at a time:
    270), median 1.7 and max 9.9 mm from the kidneys, all kidney voxels inside the viscera region, psoas outside.
    Evaluation and "do nothing" wait for the approval of the post mask.
 
+16. **Bowel loops in the post mask, and the volume check (post mask waits for Adrian's OK).** Thin-walled, gas-filled bowel
+   loops that float in the CO2 now belong to the viscera (nnInteractive, post CT only; `bano_regions.py build_post --loops`).
+   Evaluation gas volume (cavity minus viscera): 6.63 -> 6.43 L. The CO2 measured by density stays 6.28 L, it never
+   contained the big loop. A few loops of some mL each in the caudal part are still outside or cut.
+   `scripts/bano_volume_check.py` compares both masks: viscera pre 9.22 L, post 8.49 L; without bowel gas 8.73 and 8.06 L.
+   Both masks have the same pelvic limit, reach the diaphragm dome, and contain both kidneys and the bladder.
+   **Limitation:** 0.67 L (8 %) without gas remains, not forced to match. Most of it lies in the cranial half (liver,
+   stomach), where the visible organ cross-section is smaller in the post CT and both masks follow the organ edge. The
+   caudal part has slightly more in the post CT. The cause is not proven. Hypotheses [A]: less blood in liver and spleen
+   under pressure, tissue moved past the pelvic limit, remaining segmentation error.
+
 **Old status at the end of the session (2026-12-22 23:05): contact is not stable on the real pig yet.** (superseded by the second day, above) Solved: mesh
 defects (spikes, folds), missed contacts (cone filter), synthetic pressure test passes. Open: (a) the switch from
 the closed gravity state to contact (impact), (b) inverse gravity with contact (pinching at the front-cranial
