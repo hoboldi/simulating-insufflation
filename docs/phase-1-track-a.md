@@ -345,6 +345,13 @@ main cause of the failures. One change at a time:
    the same settings: `s3_g_unc`. Next: the same run with a collision surface at most 1 mm away from the FEM surface
    (`--collision-dist 1.0`, about 1700 nodes): `s3_g_exact_fine`.
 
+7. **Hypothesis test for gravity** (`s3_g_unc`: same mesh, surfaces, ramp, damping and gap as `s3_g_exact`, only the
+   correction is uncoupled): inverse gravity fails at step 30 (load 0.10) with 25 inverted tets and 7.5 mm penetration;
+   the exact correction reaches full load with 0 inverted. So for the **gravity steps the hypothesis is confirmed**, for
+   pressure only it is not (points 2 and 4: mesh and segmentation).
+8. Decision (Adrian): the pre regions stay as they are for now; decide on the thin wall spot after the full run
+   (`s3_full_exact_fine`, gravity state from `s3_g_exact_fine`, then 12 mmHg on the inner wall).
+
 **Old status at the end of the session (2026-12-22 23:05): contact is not stable on the real pig yet.** (superseded by the second day, above) Solved: mesh
 defects (spikes, folds), missed contacts (cone filter), synthetic pressure test passes. Open: (a) the switch from
 the closed gravity state to contact (impact), (b) inverse gravity with contact (pinching at the front-cranial
