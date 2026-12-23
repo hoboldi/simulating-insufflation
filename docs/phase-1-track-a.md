@@ -353,7 +353,15 @@ main cause of the failures. One change at a time:
    gravity state to the CT mean 3.59 -> 1.40 mm, max 21.5 -> 7.9 mm (tied: 0.60 / 2.16 mm), so the fixed point works with
    contact too. Penetration criterion NOT met: 31 -> 8 nodes > 1 mm, but max 3.3 -> 7.2 mm (coarse collision surface).
 8. Decision (Adrian): the pre regions stay as they are for now; decide on the thin wall spot after the full run
-   (`s3_full_exact_fine`, gravity state from `s3_g_exact_fine`, then 12 mmHg on the inner wall).
+   (`s3_full_exact_fine`, see point 9).
+9. **Finer collision surface** (`s3_g_exact_fine`, job 98034, 1685 nodes, at most 1.0 mm off the FEM surface): inverse
+   gravity at full load, 0 inverted, max 2.9 mm, 2 nodes > 1 mm (coarse surface: 5.7 mm, 59 nodes). Gravity check it0:
+   0 inverted, distance to the CT mean 3.62 / max 19.3 mm, 4 nodes > 1 mm, max 2.6 mm (coarse: 31 nodes, 3.3 mm). Better,
+   but the 1 mm criterion is NOT met. Check it1 was about to hit the 4 h limit (2400 contacts, 40 s per step, 5 s
+   simulated), and the result is only written at the end. Fix: new option `--resume-gravity <run>` continues from the
+   saved states. Job 98034 was cancelled at t = 1.3 s of it1; job 98044 (`s3_full_exact_fine`, 8 h limit) repeats it1 with
+   2 s hold time (the coarse run is static after about 1.5 s) and goes on to 12 mmHg on the inner wall. Verified: the
+   resumed run gives the same values as 98034 at t = 0.1 and 0.2 s.
 
 **Old status at the end of the session (2026-12-22 23:05): contact is not stable on the real pig yet.** (superseded by the second day, above) Solved: mesh
 defects (spikes, folds), missed contacts (cone filter), synthetic pressure test passes. Open: (a) the switch from

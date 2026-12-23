@@ -161,6 +161,8 @@ def main():
                     help="first guess of the gravity-free shape: inverse = Bano (-g on the CT shape); forward = "
                          "DEVIATION: 2 CT - x(+g on the CT shape), the viscera are never pushed to the front wall")
     ap.add_argument("--rest-from", default=None, help="skip the first guess: take rest_inverse_gravity.npy of this run")
+    ap.add_argument("--resume-gravity", default=None, help="continue the gravity fixed point of an unfinished run (same "
+                    "mesh, materials and contact settings): uses its rest_inverse_gravity.npy and gravity_state_it*.npy")
     ap.add_argument("--rayleigh-mass", type=float, default=None, help="override sim.rayleigh_mass (damping)")
     ap.add_argument("--rayleigh-stiffness", type=float, default=None, help="override sim.rayleigh_stiffness")
     ap.add_argument("--stop-speed", type=float, default=None,
@@ -307,7 +309,18 @@ def main():
                 "insufflation step on [A]")
         g_ramp = a.gravity_ramp if a.gravity_ramp is not None else sc["ramp_s"]
         g_dur = g_ramp + a.gravity_settle if a.gravity_settle is not None else g_ramp + dur - sc["ramp_s"]
-        if a.rest_from:
+        it0 = 0
+        if a.resume_gravity:
+            assert not close, "--resume-gravity is only for gravity steps without the closed mesh"
+            pd = out_dir(cfg) / "sim" / a.resume_gravity
+            rest = np.load(pd / "rest_inverse_gravity.npy")
+            assert rest.shape == x_ct.shape, "mesh differs"
+            while (pd / f"gravity_state_it{it0}.npy").exists() and it0 < sc["gravity_fixed_point_iters"]:
+                rest = rest - (np.load(pd / f"gravity_state_it{it0}.npy") - x_ct)
+                it0 += 1
+            summary["resumed_gravity_from"] = {"run": a.resume_gravity, "first_iteration": it0}
+            log(f"resuming the gravity fixed point of {a.resume_gravity} at iteration {it0}")
+        elif a.rest_from:
             rest = np.load(out_dir(cfg) / "sim" / a.rest_from / "rest_inverse_gravity.npy")
             assert rest.shape == x_ct.shape, "mesh differs"
             summary["rest_from"] = a.rest_from
@@ -331,7 +344,7 @@ def main():
             off = x_ct - x_ct[mc["dup2orig"]]  # viscera-side duplicates keep their gap offset (0 elsewhere)
             rest = rest[mc["dup2orig"]] + (off if a.contact else 0.0)
         hist = []
-        for it in range(sc["gravity_fixed_point_iters"] + 1):
+        for it in range(it0, sc["gravity_fixed_point_iters"] + 1):
             from_ct = a.gravity_start == "ct"
             if from_ct:
                 bad = int((np.sign(S.tet_volumes(rest, mc["tets"])) != np.sign(S.tet_volumes(x_ct, mc["tets"]))).sum())
