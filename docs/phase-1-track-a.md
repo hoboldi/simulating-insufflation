@@ -463,7 +463,7 @@ main cause of the failures. One change at a time:
    `--contact-ridge-deg 3`: `LineCollisionModel` on the wall edges that stick out by more than 3 deg in the CT or start shape
    (`ridge_edges`), against the viscera points. Not on all edges: the cause is only at ridges, and cost grows with the square
    of the number of contacts. `--repair-start`: nodes on the wrong side at the start go back to the contact distance (1 node,
-   2.2 mm), because contact would hold them there; chosen instead of repeating the gravity step. Mesh, gravity state, pressure,
+   2.0 mm), because contact would hold them there; chosen instead of repeating the gravity step. Mesh, gravity state, pressure,
    stiffness, masks and the 1 mm rule are unchanged.
    **Short test:** `--replay-from iw_contact --replay-t 1.4` restarts from the saved frame before the nodes fall.
    98144 `test_edge_old` = old settings (must reproduce the fall), 98145 `test_edge_new` = with the fix.
