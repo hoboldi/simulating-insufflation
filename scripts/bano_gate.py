@@ -27,6 +27,8 @@ def gate_mesh(cfg, name, suffix):
         # the tied variant may touch the skin remnants of the crack; there it is only reported
         if rep.get(k) and not (k == "inner_wall_nodes_on_skin" and name.startswith("tied")):
             bad.append(f"{k} = {rep[k]}")
+    if (rep.get("crack") or {}).get("weak_surface_nodes_left"):
+        bad.append(f"{rep['crack']['weak_surface_nodes_left']} surface nodes with fewer than 3 tets")
     for nm, v in rep["volume_check"].items():
         # the diaphragm is a 5 mm layer: the accepted tied mesh of stage 3 was already 8 % off there
         if abs(v["rel_diff"]) > (0.12 if nm == "diaphragm" else 0.05):
@@ -73,6 +75,18 @@ def gate_checks(ch, what, need_rest=True):
     return bad
 
 
+def hold_inversions(d, what="insufflation"):
+    """Rule of 2026-12-24 (Adrian): no inverted tets during the whole final hold = every step at full load.
+    Returns {steps, bad, max, first_t} or None without a diagnosis file."""
+    f = Path(d) / f"diag_{what}.json"
+    if not f.is_file():
+        return None
+    hold = [q for q in json.loads(f.read_text()) if q["load"] >= 1.0]
+    bad = [q for q in hold if q["inverted"]]
+    return {"steps": len(hold), "bad": len(bad), "max": max((q["inverted"] for q in bad), default=0),
+            "first_t": bad[0]["t"] if bad else None}
+
+
 def gate_sim(cfg, name, mode):
     d = out_dir(cfg) / "sim" / name
     if not (d / "result.npz").is_file():
@@ -86,6 +100,12 @@ def gate_sim(cfg, name, mode):
         return bad + gate_checks(last["checks"], f"gravity check it{last['iteration']}")
     bad = gate_checks(r["insufflation"]["checks"], "insufflation")
     print("motion at the end:", r["insufflation"]["checks"].get("motion_mm"))
+    h = hold_inversions(d)
+    print("final hold (every step at full pressure):", h)
+    if h is None or not h["steps"]:
+        bad.append("insufflation: full pressure not reached")
+    elif h["bad"]:
+        bad.append(f"insufflation: inverted tets in {h['bad']} of {h['steps']} steps of the final hold (max {h['max']}, first at t = {h['first_t']:.2f} s)")
     if not ck.get("contact"):  # tied runs have no contact: penetration is expected there and only reported
         bad = [b for b in bad if "penetrate" not in b]
     return bad

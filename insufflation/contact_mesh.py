@@ -13,6 +13,8 @@ coarse resolution, see the stage 3 notes). Then:
    viscera surface (two interface faces at one node more than 90 deg apart, at most 3 viscera tets at that node)
    take the label of the other side. Found in the synthetic torso where wall, diaphragm and thorax meet: a single
    viscera tet in that corner, its vertex normal is meaningless and the gap move put the node inside the wall.
+   move_weak_tets (key min_tets_per_surface_node of the mesh level): every surface node belongs to at least 3 tets of
+   its body; the tets of a node with fewer go to the other side of the surface.
 3. inward_gap: free viscera surface nodes move inward by gap_mm (along the vertex normal), so the bodies start
    with a small gap and the contact solver does not see a contact of zero distance everywhere. A move that would
    invert a tet or end inside a wall-side tet is halved, then dropped (that node starts with zero gap).
@@ -155,6 +157,48 @@ def relabel_spikes(pts, tets, lab, fold_dot: float = 0.0, max_fold_tets: int = 3
         if changed == 0:
             break
     return lab, total
+
+
+def weak_surface_nodes(tets, lab=None, min_tets: int = 3):
+    """Surface nodes that belong to fewer than min_tets tets: these tets hang on one surface point, which can fold
+    flat into its own body (case 03, node 10636 with 2 tets). With lab, per body before the split (a face between the
+    bodies counts as surface); without lab, on the final mesh (outer boundary only). Returns [(node, tet ids, body)]."""
+    f, owner, other = face_adjacency(tets)
+    body = np.zeros(len(tets), int) if lab is None else body_of(lab)
+    surf = (other < 0) | (body[owner] != body[np.maximum(other, 0)])
+    out = []
+    for b in np.unique(body):
+        ids = np.nonzero(body == b)[0]
+        cnt = np.bincount(tets[ids].ravel(), minlength=int(tets.max()) + 1)
+        nodes = np.unique(f[surf & (body[owner] == b)])
+        nodes = nodes[cnt[nodes] < min_tets]
+        hit = ids[np.isin(tets[ids], nodes).any(1)]
+        of = _tets_of_nodes(tets[hit], hit)
+        out += [(int(n), of[int(n)], int(b)) for n in nodes]
+    return out
+
+
+def move_weak_tets(tets, lab, min_tets: int = 3):
+    """One rule for the whole mesh: every surface node belongs to at least min_tets tets of its body. The tets of a node
+    with fewer go to the other side of that surface: to the neighbour body, or, on the skin, out of the mesh.
+    Returns lab (0 = remove the tet), info."""
+    f, owner, other = face_adjacency(tets)
+    body, new = body_of(lab), lab.copy()
+    info = {"nodes": 0, "to_wall_side": 0, "to_viscera": 0, "removed": 0}
+    done = set()
+    for n, ts, b in weak_surface_nodes(tets, lab, min_tets):
+        info["nodes"] += 1
+        rows = np.isin(owner, ts) & (f == n).any(1)
+        rows &= (other < 0) | (body[np.maximum(other, 0)] != b)
+        nb = other[rows]
+        target = 0 if (nb < 0).any() else int(np.bincount(lab[nb]).argmax())
+        for t in ts:
+            if t in done:
+                continue
+            done.add(t)
+            new[t] = target
+            info["removed" if target == 0 else "to_viscera" if target == ABDO else "to_wall_side"] += 1
+    return new, info
 
 
 def _tets_of_nodes(t, ids):

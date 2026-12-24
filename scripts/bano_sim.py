@@ -110,6 +110,25 @@ def surfaces_npz(path, mesh, x):
     np.savez_compressed(path, **out)
 
 
+def transfer_displacement(old, x0, x1, new, start):
+    """Short test on a changed mesh: displacement x1 - x0 of the old mesh added to the start state of the new mesh. Per
+    body the closest old node in the CT shape (almost all nodes are identical), else the mean of the 4 closest."""
+    from scipy.spatial import cKDTree
+
+    from insufflation.contact_mesh import body_of
+    x, n_mean = start.copy(), 0
+    bo, bn = body_of(old["tet_label"]), body_of(new["tet_label"])
+    for b in (0, 1):
+        io, iw = np.unique(old["tets"][bo == b]), np.unique(new["tets"][bn == b])
+        d, k = cKDTree(old["points"][io]).query(new["points"][iw], k=4)
+        u = (x1 - x0)[io][k]
+        far = d[:, 0] > 0.5
+        x[iw] = start[iw] + np.where(far[:, None], u.mean(1), u[:, 0])
+        n_mean += int(far.sum())
+    flips = int((np.sign(S.tet_volumes(x, new["tets"])) != np.sign(S.tet_volumes(new["points"], new["tets"]))).sum())
+    return x, {"nodes": len(x), "nodes_from_mean": n_mean, "inverted": flips}
+
+
 def repair_start(mesh, x, dist_mm):
     """Move viscera nodes that lie inside the wall to dist_mm in front of the closest inner wall face."""
     from insufflation.contact_mesh import body_of, points_in_tets
@@ -411,10 +430,18 @@ def main():
         return
 
     if a.replay_from:
-        prev = np.load(out_dir(cfg) / "sim" / a.replay_from / "result.npz")
-        assert prev["rest"].shape == x_ct.shape and np.array_equal(prev["rest"], rest), "other mesh or gravity state"
+        pd = out_dir(cfg) / "sim" / a.replay_from
+        prev = np.load(pd / "result.npz")
         i = int(np.argmin(np.abs(prev["times"] - a.replay_t)))
-        start, a.replay_t = prev["frames"][i].astype(float), float(prev["times"][i])
+        frame, a.replay_t = prev["frames"][i].astype(float), float(prev["times"][i])
+        old_mesh = json.loads((pd / "checks.json").read_text())["mesh"]
+        if old_mesh == a.mesh:
+            assert prev["rest"].shape == x_ct.shape and np.array_equal(prev["rest"], rest), "other gravity state"
+            start = frame
+        else:
+            start, info = transfer_displacement(load_mesh(cfg, old_mesh), prev["start"], frame, mesh, start)
+            summary["replay_transfer"] = info
+            log(f"displacement of {a.replay_from} moved from mesh {old_mesh} to this mesh: {info}")
         log(f"SHORT TEST: start from {a.replay_from} at t = {a.replay_t:.2f} s with velocity 0")
         summary["replay"] = [a.replay_from, a.replay_t]
     if a.repair_start:

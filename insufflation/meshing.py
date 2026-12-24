@@ -286,23 +286,31 @@ def build_mesh(vol: np.ndarray, origin, voxel_mm: float, params: dict, log_path:
     pts, tets, lab, n_flipped = clean(pts, tets, lab)
     pts = pts + np.asarray(origin)  # CGAL voxel i at i * voxel_mm -> LPS (checked by the volume/bbox test)
     crack, crack_faces = None, None
-    if variant == "tied":
-        pts, tets, crack, crack_faces = crack_tied(pts, tets, lab)
-    elif variant == "contact":  # stage 6: separate bodies (see insufflation/contact_mesh.py)
+    n_relab, n_spike, n_skin = 0, 0, 0
+    weak = {"nodes": 0, "to_wall_side": 0, "to_viscera": 0, "removed": 0}
+    min_tets = int(params.get("min_tets_per_surface_node", 0))
+    if variant == "contact" or (variant == "tied" and min_tets):  # with min_tets both variants get the same labels
         from insufflation import contact_mesh as C
 
-        n_relab, n_spike = 0, 0
-        n_skin = 0
-        for _ in range(10):  # islands and spikes until neither changes anything
-            a3 = 0
+        for _ in range(40 if min_tets else 10):  # repeat until no rule changes anything
+            a3, a4 = 0, 0
             if params.get("enforce_wall"):
                 lab, a3 = C.relabel_skin_contact(tets, lab)
                 n_skin += a3
             lab, a1 = C.relabel_islands(tets, lab)
             lab, a2 = C.relabel_spikes(pts, tets, lab)
             n_relab, n_spike = n_relab + a1, n_spike + a2
-            if a1 == 0 and a2 == 0 and a3 == 0:
+            if min_tets and a1 == 0 and a2 == 0 and a3 == 0:
+                lab, wi = C.move_weak_tets(tets, lab, min_tets)
+                a4 = wi["nodes"]
+                weak = {k: weak[k] + wi[k] for k in weak}
+                if wi["removed"]:
+                    pts, tets, lab, _ = clean(pts, tets, lab)
+            if a1 == 0 and a2 == 0 and a3 == 0 and a4 == 0:
                 break
+    if variant == "tied":
+        pts, tets, crack, crack_faces = crack_tied(pts, tets, lab)
+    elif variant == "contact":  # stage 6: separate bodies (see insufflation/contact_mesh.py)
         tied_fn = params["_tied_fn"](pts, tets, lab)
         pts, tets, crack, crack_faces = C.crack_contact(pts, tets, lab, tied_fn)
         crack["relabelled_tets"] = n_relab
@@ -315,6 +323,9 @@ def build_mesh(vol: np.ndarray, origin, voxel_mm: float, params: dict, log_path:
                                      keep_nodes=keep, wall_tets=tets[C.body_of(lab) == 0])
         crack["gap"] = gap_info
         crack["hanging_tets"] = int(len(C.hanging_tets(tets)))
+    if min_tets:
+        crack["moved_weak_tets"] = weak
+        crack["weak_surface_nodes_left"] = len(C.weak_surface_nodes(tets, None, min_tets))
     f, owner, other = boundary_and_interfaces(tets, lab)
     bnd = other < 0
     out = {"points": pts, "tets": tets, "tet_label": lab, "n_flipped": n_flipped, "variant": variant,

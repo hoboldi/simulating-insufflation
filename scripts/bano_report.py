@@ -5,6 +5,7 @@
 
 The states are decided by rules fixed before the results were known (2026-12-23):
 - passed: the run finished, 0 inverted tets, at rest, and (contact runs only) no viscera node > 1 mm inside the wall.
+  Stricter since 2026-12-24 (Adrian, before the runs on the new mesh): no inverted tets in any step of the final hold.
 - at rest: 99 % of the nodes moved less than 0.1 mm in the last 0.5 s of a finished run.
 - a failed run stays in the table, marked FAILED, with the numbers of its last state.
 """
@@ -24,13 +25,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from insufflation.bano import load_config, out_dir  # noqa: E402
 from insufflation.contact_mesh import body_of, points_in_tets  # noqa: E402
 from insufflation.sim.sofa_scene import penetration_depth, tet_volumes  # noqa: E402
+from bano_gate import hold_inversions  # noqa: E402
 
 REST_MM = 0.1
 SURF = ("skin", "inner_wall", "abdominal_viscera")
 MATERIAL = {1: "wall", 2: "diaphragm", 3: "abdominal viscera", 4: "thoracic viscera"}
-RUNS = (("baseline_pre", '"Do nothing" (pre CT surfaces)'), ("iw_tied_rest", "Bano, viscera bonded to the wall"),
-        ("iw_contact", "Bano with contact, before the fix"), ("iw_contact_edge", "Bano with contact, with edge contacts"),
-        ("iw_contact_edge_A", "Variant A with contact, with edge contacts [deviation from Bano: 12 mmHg also on the viscera]"))
+DEV = "[deviation from Bano: 12 mmHg also on the viscera]"
+RUNS = (("baseline_pre", '"Do nothing" (pre CT surfaces)'), ("nw_tied", "Bano, viscera bonded to the wall"),
+        ("nw_contact", "Bano with contact"), ("nw_contact_A", f"Variant A with contact {DEV}"))
+OLD_RUNS = (("iw_tied_rest", "Bano, viscera bonded to the wall"), ("iw_contact", "Bano with contact, without edge contacts"),
+            ("iw_contact_edge", "Bano with contact"), ("iw_contact_edge_A", f"Variant A with contact {DEV}"))
+TESTS = (("test_nw_bano", "load of Bano"), ("test_nw_A", "load of variant A"))
 
 
 def in_queue(name):
@@ -67,6 +72,21 @@ def geometry(od, mesh_name, x, rest):
     if (d > 1).any():
         out["pen_where"] = span(x[q[d > 1]])
     return out
+
+
+def hold_tets(od, mesh_name, r, ramp_s):
+    """Which tets are inverted in the saved frames at full load, with the number of tets at their weakest node."""
+    m = np.load(od / "mesh" / f"{mesh_name}.npz")
+    t, lab = m["tets"], m["tet_label"]
+    s0 = np.sign(tet_volumes(r["rest"], t))
+    hit = np.zeros(len(t), int)
+    for x, tm in zip(r["frames"], r["times"]):
+        if tm >= ramp_s - 1e-6:
+            hit += np.sign(tet_volumes(x, t)) != s0
+    ids = np.nonzero(hit)[0]
+    cnt = np.bincount(t.ravel())
+    return [f"tet {k} ({MATERIAL[int(lab[k])]}, CT position {' '.join(f'{c:.0f}' for c in r['ct'][t[k]].mean(0))}, "
+            f"smallest number of tets at one of its nodes {int(cnt[t[k]].min())})" for k in ids[:12]], len(ids)
 
 
 def last_log(d, n=3):
@@ -134,14 +154,16 @@ def run_state(od, name):
     wv = c.get("wall_nodes_in_viscera_mm")
     if st["contact"] and wv:
         st["wall_in_viscera"] = f"{wv['n_over_1mm']} wall nodes more than 1 mm inside the viscera (max {wv['max']:.1f} mm)"
+    h = hold_inversions(d)
+    st["hold"] = h
+    if finished and h and h["bad"]:
+        why = [w for w in why if not w.endswith(" inverted tets")]
+        why.insert(0, f"up to {h['max']} inverted tets in {h['bad']} of {h['steps']} steps of the final hold, first at t = {h['first_t']:.2f} s")
+        st["hold_tets"], st["hold_tets_n"] = hold_tets(od, ck["mesh"], r, ck["ramp_s"])
+    if finished and (not h or not h["steps"]):
+        why.append("full pressure not reached")
     st["why"] = list(dict.fromkeys(why))
     st["state"] = "FAILED" if why else "passed"
-    # the rule looks at the last step only; tets that flip back and forth until the end can pass it by chance
-    end = [q["inverted"] for q in diag if q["t"] > diag[-1]["t"] - 0.5 + 1e-6]
-    st["inverted_steps_at_end"] = [sum(k > 0 for k in end), len(end), max(end)]
-    if st["state"] == "passed" and any(end):
-        st["state"] = "passed at the last step only, not stable"
-        st["why"] = [f"no inverted tets at the last step, but up to {max(end)} in {sum(k > 0 for k in end)} of the last {len(end)} steps (0.5 s)"]
     return st
 
 
@@ -161,13 +183,14 @@ def cmd_table(cfg, od):
     vc = json.loads((od / "eval" / "volume_check_innerwall2.json").read_text())["volumes"]
     dv = (vc["pre"]["tissue_ml"] - vc["post"]["tissue_ml"]) / 1000
 
-    rows, states, gt_lift = [], [], None
-    for name, label in RUNS:
+    rows, states, gt_lift = {"new": [], "old": []}, [], None
+    for name, label, grp in [(n, lb, "new") for n, lb in RUNS] + [(n, lb, "old") for n, lb in OLD_RUNS]:
         st = run_state(od, name) if name != "baseline_pre" else None
         f = ed / f"result_{name}.json"
         res = json.loads(f.read_text()) if f.is_file() else None
         if st:
-            states.append((label, st))
+            st["group"] = grp
+            states.append((label if grp == "new" else f"Old mesh: {label}", st))
             if st["state"] in ("not finished yet", "NOT RUN"):
                 res = None
             if st["state"] != "passed":
@@ -183,14 +206,15 @@ def cmd_table(cfg, od):
         else:
             cells += ["–", "–"]
         if st and "inverted" in st:
-            cells += [f"{st['pen_max_mm']:.1f} ({st['pen_nodes_over_1mm']} of {st['pen_nodes_tested']})", str(st["inverted"]),
+            h = st.get("hold") or {"bad": "?", "steps": "?"}
+            cells += [f"{st['pen_max_mm']:.1f} ({st['pen_nodes_over_1mm']} of {st['pen_nodes_tested']})", f"{h['bad']} of {h['steps']}",
                       "yes" if st["at_rest"] else "no"]
         else:
             cells += ["–", "–", "–"]
-        rows.append(f"| {label} | " + " | ".join(cells) + " |")
+        rows[grp].append(f"| {label} | " + " | ".join(cells) + " |")
 
     sink, real_sink = [], None
-    for name, label in RUNS:
+    for name, label in [*RUNS, *((n, f"Old mesh: {lb}") for n, lb in OLD_RUNS)]:
         f = ed / f"sink_{name}.json"
         if f.is_file():
             q = json.loads(f.read_text())
@@ -208,16 +232,31 @@ def cmd_table(cfg, od):
                 "may come from the smaller post CT mask (volume difference above).", ""]
     notes = ed / "notes.md"
     notes = [notes.read_text().strip(), ""] if notes.is_file() else []
-    verdict = [f"- **{lb}:** {st['state']}" + (f" ({'; '.join(st['why'])})" if st["why"] else "") for lb, st in states]
+    verdict = {g: [f"- **{lb}:** {st['state']}" + (f" ({'; '.join(st['why'])})" if st["why"] else "") for lb, st in states if st["group"] == g]
+               for g in ("new", "old")}
+    head = ["| Run | Skin | Inner wall | Viscera | Gas (L) | Front lift mean / max (mm) | Penetration max mm (nodes > 1 mm) | Steps with inverted tets in the final hold | At rest |",
+            "|---|---|---|---|---|---|---|---|---|"]
+    tests = []
+    for name, label in TESTS:
+        st = run_state(od, name)
+        h = st.get("hold") or {}
+        if "inverted" not in st:
+            tests.append(f"- {label} (`{name}`): {st['state']}" + (f" ({'; '.join(st['why'])})" if st["why"] else ""))
+            continue
+        why = [w for w in st["why"] if not w.startswith("not at rest")]  # no rest needed in a short test
+        tests.append(f"- {label} (`{name}`): " + ("FAILED (" + "; ".join(why) + ")" if why else "passed")
+                     + f". Inverted tets in {h.get('bad')} of {h.get('steps')} steps at full pressure, {st['pen_nodes_over_1mm']} viscera "
+                       f"nodes more than 1 mm inside the wall, {st['how_far']}")
 
     L = [f"# Case 03, results on the frozen masks ({datetime.now():%Y-%m-%d %H:%M})", "",
          "Distances simulated surface to real post CT surface in mm: median / mean ± SD.", "",
-         "| Run | Skin | Inner wall | Viscera | Gas (L) | Front lift mean / max (mm) | Penetration max mm (nodes > 1 mm) | Inverted tets | At rest |",
-         "|---|---|---|---|---|---|---|---|---|",
+         "**All runs on the new mesh** (weak spots removed)", "", *head,
          "| Bano 2012, pig 1 (paper, other animal) | 2.7 / 3.2 ± 2.2 | 2.4 / 3.4 ± 3.0 | 1.5 / 2.9 ± 3.5 | – | – | – | – | – |",
-         *rows,
+         *rows["new"],
          f"| Real post CT | 0 | 0 | 0 | {gas_mask:.2f} (masks) / {gas_hu:.2f} (CT density) | {gt_lift or '–'} | – | – | – |", "",
-         "**Passed or failed**", "", *verdict, "", *notes,
+         "**Passed or failed** (final hold = every step at full pressure)", "", *verdict["new"], "",
+         "**Short test on the new mesh, before the full runs**", "", *tests, "", *notes,
+         "## Earlier runs on the old mesh (same rules, not directly comparable)", "", *head, *rows["old"], "", *verdict["old"], "",
          f"**Limitation, volume difference:** the viscera mask has {v_visc_pre:.2f} L in the pre CT and {v_visc_post:.2f} L in the post "
          f"CT. Without bowel gas {dv:.2f} L remain unexplained ({100 * dv / (vc['pre']['tissue_ml'] / 1000):.0f} %). The simulation cannot "
          "lose this volume, so part of the viscera error and of the gas error comes from it. It was not corrected.", "",
@@ -231,6 +270,8 @@ def cmd_table(cfg, od):
             L.append(f"  - reason: {w}")
         if st.get("first_inversion"):
             L.append(f"  - {st['first_inversion']}")
+        if st.get("hold_tets"):
+            L.append(f"  - inverted in the saved frames of the hold ({st['hold_tets_n']} different tets): {'; '.join(st['hold_tets'])}")
         for nm, w in st.get("inverted_where", {}).items():
             L.append(f"  - inverted, {nm}: {w}")
         if st.get("wall_in_viscera"):

@@ -83,6 +83,15 @@ mesh:
     skin_opening_vox: 2
     label_sigma_vox: 1.0
     enforce_wall: true
+  coarse_smooth4:           # = coarse_smooth3 + one rule against weak spots, for both variants (tied and contact)
+    voxel_mm: 4.0
+    max_cell_circumradius: 20.0
+    max_facet_distance: 2.5
+    max_radius_surface_delaunay_ball: 12.0
+    skin_opening_vox: 2
+    label_sigma_vox: 1.0
+    enforce_wall: true
+    min_tets_per_surface_node: 3   # [A] a surface node on 1-2 tets can fold into its own body (node 10636, 2026-12-24)
   fine_smooth:
     voxel_mm: 3.0
     max_cell_circumradius: 10.0

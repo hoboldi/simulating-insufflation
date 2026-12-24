@@ -15,6 +15,8 @@
 cd "$SLURM_SUBMIT_DIR" || exit 1
 hostname
 source ~/miniforge3/etc/profile.d/conda.sh
+# conda crashed once at the start of a job (98149): try again before giving up
+activate() { for _ in 1 2 3; do conda activate "$1"; [ "$CONDA_DEFAULT_ENV" = "$1" ] && return 0; sleep 20; done; exit 1; }
 export OMP_NUM_THREADS=4
 RC=0
 case $1 in
@@ -34,7 +36,7 @@ case $1 in
   table)
     ;;
   gravity)
-    conda activate sofa
+    activate sofa
     if ! python scripts/bano_report.py gravity "$2"; then
       echo "gravity step failed: cancelling the waiting job $3"
       scancel --state=PENDING "$3"
@@ -49,6 +51,6 @@ case $1 in
     exit 1
     ;;
 esac
-conda activate sofa
+activate sofa
 python scripts/bano_report.py table || RC=1
 exit $RC

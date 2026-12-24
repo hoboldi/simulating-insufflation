@@ -496,13 +496,40 @@ main cause of the failures. One change at a time:
    No run was repeated (no technical crash) and no second fix was tried (only allowed after a failed short test). The table step of
    98149 crashed when conda was started; the table was written again with the same script.
 
-**How to resume (state 2026-12-24, 18:40):**
-1. No jobs are running or waiting. Results: `outputs/bano03/eval_final/report.md` (the text comes from `notes.md` in the same folder;
-   write it again with `python scripts/bano_report.py table`, env `sofa`). Older version: `report_2026-12-23.md`.
-2. **To decide with Adrian:** remove the weak spot at node 10636 from the viscera mesh? This changes the mesh, so gravity must run
-   again first, then a longer short test (past t = 3.1 s, also with the load of variant A), then both runs.
-3. A single run again: arguments in `args` of its `checks.json`, then `sbatch slurm/bano_eval.sbatch run <name>`.
-4. No change of pressure, stiffness, masks or the 1 mm rule, no case 10, no push.
+20. **Last fix: weak spots of the mesh** (2026-12-24 evening, Adrian agreed to the mesh change). Defect: tets that hang on one
+   surface node. The old contact mesh had 44 surface nodes with only 1 or 2 tets (28 wall, 16 viscera), the old bonded mesh 242.
+   One rule for the whole mesh (`move_weak_tets`, mesh level `coarse_smooth4`, key `min_tets_per_surface_node: 3`): the tets of such a
+   node go to the other side of the surface (neighbour region, or out of the mesh on the skin), repeated until none is left.
+   60 nodes, 116 of 42845 tets; `bano_gate.py mesh` checks it. Masks, pressure, stiffness, contact and the 1 mm rule are unchanged.
+   Both variants (`contact_coarse_smooth4_iw`, `tied_coarse_smooth4_iw`) now have the same tets and regions, only the cut differs.
+
+   **Stricter rule (Adrian, before the runs):** no inverted tets in any step of the final hold (every step at full pressure).
+   In `bano_gate.py` and `bano_report.py`, applied to the old runs too: `iw_contact_edge` is FAILED under it.
+
+   **Short test:** `--replay-from` now also works across meshes (`transfer_displacement`). Starts at t = 1.4 s from the old run with the
+   same load, runs to t = 4.0 s, so past the old flips (3.07 s Bano, 2.14 s variant A).
+
+   | Job | What | Starts |
+   |---|---|---|
+   | 98174 | gravity with contact, `nw_gravity` | started 22:13 |
+   | 98175 | bonded run with its own gravity, `nw_tied` | started 22:13 |
+   | 98176 / 98177 | short tests `test_nw_bano` / `test_nw_A` | if 98174 passes |
+   | 98178 | `nw_contact`: Bano with contact | if 98174 passes, after both tests (also if they fail) |
+   | 98179 | `nw_contact_A`: variant A (deviation from Bano) | as 98178, parallel |
+   | 98180 | diagnosis of the gravity step | after 98174 |
+   | 98181, 98183, 98184 | evaluation of `nw_tied`, `nw_contact`, `nw_contact_A`, also if failed | after each run |
+   | 98182 / 98185 | `report.md` after the short tests / final | after the tests / after all evaluations |
+
+   The full runs do not depend on the result of the short tests: this is the last fix, and without them there would be no rows to
+   compare. Expected time (from the old runs): gravity 2 h, tests 0.5 h, full runs about 5 h.
+
+**How to resume (state 2026-12-24, 22:20):**
+1. `squeue --me`. If 98185 is gone, everything is finished: read `outputs/bano03/eval_final/report.md`. It is written by the jobs; the
+   fixed text comes from `notes.md`. Write it again: `python scripts/bano_report.py table` (env `sofa`).
+2. Logs: `outputs/bano03/logs/step-<job>.out`, `eval-<job>.out`, `outputs/bano03/sim/<run>/log.txt`.
+3. Do not edit `scripts/`, `insufflation/`, `slurm/` or `configs/` in this worktree while jobs wait: they read the files when they start.
+4. This was the last fix. After it: stop, whatever the result, and decide with Adrian. No change of pressure, stiffness, masks or
+   the 1 mm rule, no case 10, no push.
 
 **How to resume stage 6 (state 2026-12-22 23:05):** check job 98021. If `outputs/bano03/sim/full_contact_g/checks.json`
 passes (0 inverted, at rest, < 1 mm inside): make the table with `scripts/bano_table_contact.py` (sofa env; do nothing / Bano tied /
