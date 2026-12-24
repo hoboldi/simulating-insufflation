@@ -127,6 +127,24 @@ def decimate_subset(points, faces, target_nodes: int, max_normal_deg: float = 50
     return np.array([F[i] for i in sorted(F)], np.int64)
 
 
+def ridge_edges(points, faces, min_deg: float):
+    """Inner edges (node pairs) where the surface sticks out by more than min_deg (normals point to the free side).
+    A point that slides over such an edge is above no triangle for a moment: Triangle-Point contact loses it."""
+    n, _ = _normals(points, faces)
+    cen = points[faces].mean(1)
+    own: dict[tuple, list] = {}
+    for i, f in enumerate(faces):
+        for a, b in ((f[0], f[1]), (f[1], f[2]), (f[2], f[0])):
+            own.setdefault((int(min(a, b)), int(max(a, b))), []).append(i)
+    out = set()
+    for e, t in own.items():
+        if len(t) == 2:
+            ang = np.degrees(np.arccos(np.clip(n[t[0]] @ n[t[1]], -1, 1)))
+            if ang > min_deg and n[t[0]] @ (cen[t[1]] - cen[t[0]]) < 0:
+                out.add(e)
+    return out
+
+
 def coarse_pair(points, wall_faces, visc_faces, target_nodes: int, **kw):
     """Decimate the interface once. wall_faces[i] and visc_faces[i] are twins (visc_faces[i] = twin nodes in reversed
     order). Returns wall_faces_c, visc_faces_c, info."""

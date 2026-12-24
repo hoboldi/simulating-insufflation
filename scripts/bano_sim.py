@@ -110,6 +110,29 @@ def surfaces_npz(path, mesh, x):
     np.savez_compressed(path, **out)
 
 
+def repair_start(mesh, x, dist_mm):
+    """Move viscera nodes that lie inside the wall to dist_mm in front of the closest inner wall face."""
+    from insufflation.contact_mesh import body_of, points_in_tets
+    fw, fa = mesh["free_wall"], mesh["free_abdo"]
+    q = np.setdiff1d(np.unique(fa), np.intersect1d(fa, fw))
+    bad = q[points_in_tets(x, mesh["tets"][body_of(mesh["tet_label"]) == 0], x[q])]
+    x, info = x.copy(), []
+    a, b, c = x[fw[:, 0]], x[fw[:, 1]], x[fw[:, 2]]
+    n = np.cross(b - a, c - a)
+    n /= np.linalg.norm(n, axis=1, keepdims=True)
+    for i in bad:
+        cp = S.closest_on_triangles(np.repeat(x[i][None], len(fw), 0), a, b, c)
+        j = int(np.argmin(np.linalg.norm(cp - x[i], axis=1)))
+        new = cp[j] + dist_mm * n[j]
+        info.append({"node": int(i), "depth_mm": round(float(np.linalg.norm(cp[j] - x[i])), 3),
+                     "moved_mm": round(float(np.linalg.norm(new - x[i])), 3)})
+        x[i] = new
+    still = q[points_in_tets(x, mesh["tets"][body_of(mesh["tet_label"]) == 0], x[q])]
+    flips = int((np.sign(S.tet_volumes(x, mesh["tets"])) != np.sign(S.tet_volumes(mesh["points"], mesh["tets"]))).sum())
+    assert len(still) == 0 and flips == 0, f"repair of the start state failed: {still}, {flips} inverted tets"
+    return x, info
+
+
 def cavity_volume_ml(mesh, x):
     return abs(S.surface_volume(x, mesh["raw"]["surf_inner_wall"])) / 1000
 
@@ -170,6 +193,12 @@ def main():
     ap.add_argument("--stop-motion", type=float, default=None,
                     help="insufflation: stop early at full load once 99 %% of the nodes moved less than this (mm) over "
                          "the last 0.5 s, but hold the full load for at least 2 s")
+    ap.add_argument("--contact-ridge-deg", type=float, default=None,
+                    help="add edge contacts of the wall where its collision surface forms a ridge above this angle")
+    ap.add_argument("--repair-start", action="store_true", help="insufflation: move viscera nodes that start on the "
+                    "wrong side of the inner wall back to the free side (contact distance); contact would hold them there")
+    ap.add_argument("--replay-from", default=None, help="short test: start from the saved frame of this run at --replay-t")
+    ap.add_argument("--replay-t", type=float, default=0.0)
     ap.add_argument("--threads", type=int, default=None, help="threads of the exact contact correction")
     ap.add_argument("--contact-alarm", type=float, default=None, help="override contact.alarm_mm")
     ap.add_argument("--contact-dist", type=float, default=None, help="override contact.contact_mm")
@@ -381,9 +410,27 @@ def main():
         surfaces_npz(d / "surfaces_final.npz", mesh, start)
         return
 
+    if a.replay_from:
+        prev = np.load(out_dir(cfg) / "sim" / a.replay_from / "result.npz")
+        assert prev["rest"].shape == x_ct.shape and np.array_equal(prev["rest"], rest), "other mesh or gravity state"
+        i = int(np.argmin(np.abs(prev["times"] - a.replay_t)))
+        start, a.replay_t = prev["frames"][i].astype(float), float(prev["times"][i])
+        log(f"SHORT TEST: start from {a.replay_from} at t = {a.replay_t:.2f} s with velocity 0")
+        summary["replay"] = [a.replay_from, a.replay_t]
+    if a.repair_start:
+        start, info = repair_start(mesh, start, float(mesh["contact"]["contact_mm"]))
+        summary["repair_start"] = info
+        log(f"start state: viscera nodes on the wrong side moved back to the free side: {info}")
+    if a.contact_ridge_deg is not None:
+        from insufflation.collision_surface import ridge_edges
+        wf = mesh["contact"]["wall_faces"]
+        e = ridge_edges(x_ct, wf, a.contact_ridge_deg) | ridge_edges(start, wf, a.contact_ridge_deg)
+        mesh["contact"]["wall_ridges"] = np.array(sorted(e), np.int64)
+        log(f"edge contacts: {len(e)} ridge edges of the wall (> {a.contact_ridge_deg} deg in the CT or start shape)")
     p_pa = p_mmhg * S.MMHG_TO_PA
     r = S.run(mesh, sc, rest=rest, start=start, gravity_vec=(g if use_g else 0 * g), gravity_ramp=False,
-              pressure_pa=p_pa, duration_s=dur, ramp_s=sc["ramp_s"], label="insufflation", log=log)
+              pressure_pa=p_pa, duration_s=dur, ramp_s=sc["ramp_s"], label="insufflation", log=log,
+              t_start=a.replay_t if a.replay_from else 0.0)
     save_json(d / "diag_insufflation.json", r["diag"])
     summary["runs"]["insufflation"] = {k: r[k] for k in ("status", "seconds", "checks")}
     v0, v1 = cavity_volume_ml(mesh, start), cavity_volume_ml(mesh, r["final"])

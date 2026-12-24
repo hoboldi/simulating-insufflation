@@ -2,6 +2,7 @@
 # Evaluation on the frozen masks (short job). Results in outputs/bano03/eval_final/, report in report.md there.
 # Usage: sbatch slurm/bano_eval.sbatch baseline                      surfaces + "do nothing" + table
 #        sbatch --dependency=afterany:<job> slurm/bano_eval.sbatch run <name>        one run (also a failed one) + table
+#        sbatch slurm/bano_eval.sbatch table                         only write the report again
 #        sbatch --dependency=afterany:<job> slurm/bano_eval.sbatch gravity <name> <contact job>
 #            diagnosis of the gravity step; if it failed, the waiting contact job is cancelled (it could never start)
 #SBATCH --job-name=bano_eval
@@ -25,9 +26,12 @@ case $1 in
     S=outputs/bano03/sim/$2/surfaces_final.npz
     if [ -f "$S" ]; then
       .venv/bin/python scripts/bano_eval.py sim --final --surfaces "$S" --name "$2" || RC=1
+      .venv/bin/python scripts/bano_eval.py sink --final --surfaces "$S" --name "$2" || RC=1
     else
       echo "no result of $2: only the state is reported"
     fi
+    ;;
+  table)
     ;;
   gravity)
     conda activate sofa

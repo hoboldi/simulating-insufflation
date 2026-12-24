@@ -212,6 +212,43 @@ def cmd_sim(cfg, a):
     print_table(evaluate(cfg, load_surfaces(a.surfaces), a.name, load_surfaces(start) if start.exists() else None))
 
 
+def viscera_top(v, f, mid_x, half, zr, bin_mm=10.0):
+    """Height map of the viscera seen from the front: smallest y (most anterior) per x/z cell; NaN if empty."""
+    p = Q.dense_points(v, f)
+    xe = np.arange(mid_x - half, mid_x + half + bin_mm / 2, bin_mm)
+    ze = np.arange(zr[0], zr[1] + bin_mm / 2, bin_mm)
+    i, k = np.digitize(p[:, 0], xe) - 1, np.digitize(p[:, 2], ze) - 1
+    ok = (i >= 0) & (i < len(xe) - 1) & (k >= 0) & (k < len(ze) - 1)
+    top = np.full((len(xe) - 1, len(ze) - 1), np.inf)
+    np.minimum.at(top, (i[ok], k[ok]), p[ok, 1])
+    top[~np.isfinite(top)] = np.nan
+    return top
+
+
+def cmd_sink(cfg, a):
+    """How far the top (front) of the viscera sinks, in mm, > 0 = away from the front wall. Real: post CT against pre CT
+    masks. Simulated: final against the run's own start surface. Same cells for both; the outer 30 % of the half width
+    (steep flanks) are left out [A]."""
+    gt = load_surfaces(out_dir(cfg) / eval_dir() / "gt_surfaces.npz")["abdominal_viscera"]
+    pre = load_surfaces(out_dir(cfg) / eval_dir() / "pre_surfaces.npz")["abdominal_viscera"]
+    sim = load_surfaces(a.surfaces)["abdominal_viscera"]
+    start = load_surfaces(Path(a.surfaces).with_name("surfaces_start.npz"))["abdominal_viscera"]
+    lo, hi = pre[0].min(0), pre[0].max(0)
+    mid, half, zr = (lo[0] + hi[0]) / 2, 0.7 * (hi[0] - lo[0]) / 2, (lo[2] + 10, hi[2] - 10)
+    t = {n: viscera_top(*s, mid, half, zr) for n, s in (("gt", gt), ("pre", pre), ("sim", sim), ("start", start))}
+    real, simd = t["gt"] - t["pre"], t["sim"] - t["start"]
+    ok = np.isfinite(real) & np.isfinite(simd)
+    third = np.array_split(np.arange(real.shape[1]), 3)
+    res = {"name": a.name, "cells": int(ok.sum()), "x_mid": mid, "x_half": half, "z_range": zr}
+    for nm, d in (("real", real), ("sim", simd)):
+        res[nm] = {"mean": float(d[ok].mean()), "median": float(np.median(d[ok]))}
+        for part, c in zip(("caudal", "middle", "cranial"), third):
+            res[nm][part] = float(d[:, c][ok[:, c]].mean())
+    res["mean_abs_difference"] = float(np.abs(real - simd)[ok].mean())
+    save_json(sub(cfg, eval_dir(), f"sink_{a.name}.json"), res)
+    print(json.dumps(res, indent=1))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd")
@@ -227,7 +264,7 @@ def main():
         if a.cmd == "register":
             sys.exit("the registration is frozen together with the masks")
         check_frozen(cfg)
-    {"register": cmd_register, "surfaces": cmd_surfaces, "baseline": cmd_baseline, "sim": cmd_sim}[a.cmd](cfg, a)
+    {"register": cmd_register, "surfaces": cmd_surfaces, "baseline": cmd_baseline, "sim": cmd_sim, "sink": cmd_sink}[a.cmd](cfg, a)
 
 
 if __name__ == "__main__":

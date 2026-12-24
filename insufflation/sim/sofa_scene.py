@@ -67,8 +67,9 @@ class Ramp:
 
 def run(mesh: dict, cfg_sim: dict, *, rest: np.ndarray, start: np.ndarray, gravity_vec, gravity_ramp: bool,
         pressure_pa: float, duration_s: float, ramp_s: float, record_every: int = 5, label: str = "",
-        materials: dict | None = None, log=print) -> dict:
-    """Run one quasi-static load case. Returns final positions, recorded frames, diagnostics and checks."""
+        materials: dict | None = None, log=print, t_start: float = 0.0) -> dict:
+    """Run one quasi-static load case. Returns final positions, recorded frames, diagnostics and checks.
+    t_start > 0: continue the load path from this time (short tests from a saved frame, start velocity 0)."""
     Sofa = _sofa()
     p0 = np.asarray(start, float)
     tets = mesh["tets"]
@@ -147,6 +148,17 @@ def run(mesh: dict, cfg_sim: dict, *, rest: np.ndarray, start: np.ndarray, gravi
         else:
             body.addObject("LinearSolverConstraintCorrection")
         models = ct.get("models", {"coll_wall": ("Triangle",), "coll_visc": ("Point",)})
+        ridges = ct.get("wall_ridges")
+        grp = {"coll_wall": {"group": 1}, "coll_visc": {"group": 2}} if ridges is not None else {"coll_wall": {}, "coll_visc": {}}
+        if ridges is not None:
+            # edges only where the wall surface forms a ridge: there a sliding viscera node is above no triangle
+            ridges = np.asarray(ridges)
+            idx = np.unique(ridges)
+            cn = body.addChild("coll_wall_ridges")
+            cn.addObject("MeshTopology", position=p0[idx].tolist(), edges=np.searchsorted(idx, ridges).tolist())
+            cn.addObject("MechanicalObject", template="Vec3d", position=p0[idx].tolist())
+            cn.addObject("LineCollisionModel", group=1)
+            cn.addObject("SubsetMapping", indices=idx.tolist())
         for nm, faces in (("coll_wall", ct["wall_faces"]), ("coll_visc", ct["visc_faces"])):
             idx = np.unique(faces)
             loc = np.searchsorted(idx, faces)
@@ -154,21 +166,21 @@ def run(mesh: dict, cfg_sim: dict, *, rest: np.ndarray, start: np.ndarray, gravi
             cn.addObject("MeshTopology", position=p0[idx].tolist(), triangles=loc.tolist())
             cn.addObject("MechanicalObject", template="Vec3d", position=p0[idx].tolist())
             for mdl in models[nm]:
-                cn.addObject(f"{mdl}CollisionModel")
+                cn.addObject(f"{mdl}CollisionModel", **grp[nm])
             cn.addObject("SubsetMapping", indices=idx.tolist())
     Sofa.Simulation.init(root)
 
     record_every = int(cfg_sim.get("record_every", record_every))
     ramp = Ramp(ramp_s)
-    n_steps = int(round(duration_s / dt))
+    n_steps = int(round((duration_s - t_start) / dt))
     v0 = tet_volumes(rest, tets)
     sign0 = np.sign(v0)
-    frames, times, diag = [p0.astype(np.float32)], [0.0], []
+    frames, times, diag = [p0.astype(np.float32)], [t_start], []
     t_wall = time.time()
     status = "ok"
     n_win, window, motion = max(1, int(round(0.5 / dt))), [], None
     for step in range(1, n_steps + 1):
-        t = step * dt
+        t = t_start + step * dt
         s = ramp(t)
         if spf is not None:
             spf.pressure.value = pressure_pa * s

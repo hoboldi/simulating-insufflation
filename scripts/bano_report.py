@@ -29,7 +29,8 @@ REST_MM = 0.1
 SURF = ("skin", "inner_wall", "abdominal_viscera")
 MATERIAL = {1: "wall", 2: "diaphragm", 3: "abdominal viscera", 4: "thoracic viscera"}
 RUNS = (("baseline_pre", '"Do nothing" (pre CT surfaces)'), ("iw_tied_rest", "Bano, viscera bonded to the wall"),
-        ("iw_contact", "Bano with contact"))
+        ("iw_contact", "Bano with contact, before the fix"), ("iw_contact_edge", "Bano with contact, with edge contacts"),
+        ("iw_contact_edge_A", "Variant A with contact, with edge contacts [deviation from Bano: 12 mmHg also on the viscera]"))
 
 
 def in_queue(name):
@@ -94,7 +95,7 @@ def run_state(od, name):
             st["state"] = "not finished yet"
         elif not log:
             st["state"] = "NOT RUN"
-            st["why"] = ["the job never started (see the report of the gravity step)"]
+            st["why"] = ["the job never started (the step before it failed or it was cancelled)"]
         else:
             st["state"] = "FAILED"
             st["why"] = ["the run ended without a result (time limit, crash or cancelled); see the job files in logs/"]
@@ -130,6 +131,9 @@ def run_state(od, name):
         if "volume change" in f or "displacement" in f or "NaN" in f:
             why.append(f)
     st["first_inversion"] = first_inversion(d, "insufflation")
+    wv = c.get("wall_nodes_in_viscera_mm")
+    if st["contact"] and wv:
+        st["wall_in_viscera"] = f"{wv['n_over_1mm']} wall nodes more than 1 mm inside the viscera (max {wv['max']:.1f} mm)"
     st["why"] = list(dict.fromkeys(why))
     st["state"] = "FAILED" if why else "passed"
     return st
@@ -179,6 +183,27 @@ def cmd_table(cfg, od):
             cells += ["–", "–", "–"]
         rows.append(f"| {label} | " + " | ".join(cells) + " |")
 
+    sink, real_sink = [], None
+    for name, label in RUNS:
+        f = ed / f"sink_{name}.json"
+        if f.is_file():
+            q = json.loads(f.read_text())
+            real_sink = q["real"]
+            st = next((s for _, s in states if s["name"] == name), None)
+            mark = f" [{st['state']}]" if st and st["state"] != "passed" else ""
+            sink.append(f"| {label}{mark} | " + " | ".join(f"{q['sim'][k]:.1f}" for k in ("mean", "caudal", "middle", "cranial"))
+                        + f" | {q['mean_abs_difference']:.1f} |")
+    if real_sink:
+        sink.append("| **Real post CT** | " + " | ".join(f"{real_sink[k]:.1f}" for k in ("mean", "caudal", "middle", "cranial")) + " | 0 |")
+        sink = ["## How far the top of the viscera sinks (mm, positive = away from the front wall, negative = rises)", "",
+                "| Run | Mean | Caudal third | Middle third | Cranial third | Mean absolute difference to the real CT |",
+                "|---|---|---|---|---|---|", *sink, "",
+                "Real: post CT mask against pre CT mask. Runs: end against the start of the same run. Part of the real sinking "
+                "may come from the smaller post CT mask (volume difference above).", ""]
+    notes = ed / "notes.md"
+    notes = [notes.read_text().strip(), ""] if notes.is_file() else []
+    verdict = [f"- **{lb}:** {st['state']}" + (f" ({'; '.join(st['why'])})" if st["why"] else "") for lb, st in states]
+
     L = [f"# Case 03, results on the frozen masks ({datetime.now():%Y-%m-%d %H:%M})", "",
          "Distances simulated surface to real post CT surface in mm: median / mean ± SD.", "",
          "| Run | Skin | Inner wall | Viscera | Gas (L) | Front lift mean / max (mm) | Penetration max mm (nodes > 1 mm) | Inverted tets | At rest |",
@@ -186,13 +211,14 @@ def cmd_table(cfg, od):
          "| Bano 2012, pig 1 (paper, other animal) | 2.7 / 3.2 ± 2.2 | 2.4 / 3.4 ± 3.0 | 1.5 / 2.9 ± 3.5 | – | – | – | – | – |",
          *rows,
          f"| Real post CT | 0 | 0 | 0 | {gas_mask:.2f} (masks) / {gas_hu:.2f} (CT density) | {gt_lift or '–'} | – | – | – |", "",
+         "**Passed or failed**", "", *verdict, "", *notes,
          f"**Limitation, volume difference:** the viscera mask has {v_visc_pre:.2f} L in the pre CT and {v_visc_post:.2f} L in the post "
          f"CT. Without bowel gas {dv:.2f} L remain unexplained ({100 * dv / (vc['pre']['tissue_ml'] / 1000):.0f} %). The simulation cannot "
          "lose this volume, so part of the viscera error and of the gas error comes from it. It was not corrected.", "",
          "Real gas volume: the first value is cavity mask minus viscera mask, the second counts only voxels with CO2 density. "
          "The simulated value is computed like the first one.", "",
          "Penetration of the bonded run: viscera nodes cannot slide or be pushed back in this model, so it is only reported there.",
-         "At rest: 99 % of the nodes moved less than 0.1 mm in the last 0.5 s.", "", "## State of the runs", ""]
+         "At rest: 99 % of the nodes moved less than 0.1 mm in the last 0.5 s.", "", *sink, "## State of the runs", ""]
     for label, st in states:
         L.append(f"- **{label}** (`{st['name']}`): {st['state']}. {st['how_far']}")
         for w in st["why"]:
@@ -201,6 +227,8 @@ def cmd_table(cfg, od):
             L.append(f"  - {st['first_inversion']}")
         for nm, w in st.get("inverted_where", {}).items():
             L.append(f"  - inverted, {nm}: {w}")
+        if st.get("wall_in_viscera"):
+            L.append(f"  - for information, not a criterion: {st['wall_in_viscera']}")
         if st.get("pen_where") and st.get("contact"):
             L.append(f"  - nodes inside the wall: {st['pen_where']}")
     if any(st["state"] == "FAILED" for _, st in states):

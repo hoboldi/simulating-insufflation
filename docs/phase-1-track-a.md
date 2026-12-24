@@ -452,14 +452,40 @@ main cause of the failures. One change at a time:
    | 98075 | check of the gravity step; if it failed: short diagnosis, cancels 98066, starts nothing new | when 98065 ends |
    | 98076 | evaluation of `iw_contact` + table | when 98066 ends (also if failed or cancelled) |
 
-**How to resume (state 2026-12-23 evening):**
-1. `squeue --me`. If 98076 is gone, everything is finished.
-2. Read `outputs/bano03/eval_final/report.md`: table, limitation, state and reasons of each run, gravity step. Logs:
-   `outputs/bano03/logs/step-<job>.out` and `eval-<job>.out`, `outputs/bano03/sim/<run>/log.txt`.
-3. If a job was lost, submit only that step again, e.g. `sbatch slurm/bano_eval.sbatch run iw_contact`.
+18. **First contact run on the frozen masks: 12 mmHg, 0 inverted, at rest, but FAILED** (`iw_contact`, 98066): 5 of 1755
+   viscera nodes more than 1 mm inside the wall, max 5.7 mm, all at the diaphragm. The gravity step passed (`iw_gravity`).
+   **Cause (checked frame by frame):** 4 nodes slide correctly at 1.00 mm distance until they are over an edge where two
+   triangles of the wall surface form a ridge (10, 19, 28, 46 deg). Triangle-Point contact needs the point to project into a
+   triangle and Point-Point only covers the corners, so over a ridge edge nothing is found: the node falls through within
+   0.05 s. `LocalMinDistance` has no sign, so afterwards contact pushes it further in from the wrong side. The fifth node was
+   already caught this way in the gravity step (1.00 mm behind the surface = the contact distance, just inside the limit).
+19. **Fix: edge contacts on the ridges** (2026-12-24, decided without Adrian, who was away and asked for that).
+   `--contact-ridge-deg 3`: `LineCollisionModel` on the wall edges that stick out by more than 3 deg in the CT or start shape
+   (`ridge_edges`), against the viscera points. Not on all edges: the cause is only at ridges, and cost grows with the square
+   of the number of contacts. `--repair-start`: nodes on the wrong side at the start go back to the contact distance (1 node,
+   2.2 mm), because contact would hold them there; chosen instead of repeating the gravity step. Mesh, gravity state, pressure,
+   stiffness, masks and the 1 mm rule are unchanged.
+   **Short test:** `--replay-from iw_contact --replay-t 1.4` restarts from the saved frame before the nodes fall.
+   98144 `test_edge_old` = old settings (must reproduce the fall), 98145 `test_edge_new` = with the fix. Result: see `checks.json` of both runs.
+
+   | Job | What | Starts |
+   |---|---|---|
+   | 98146 | `iw_contact_edge`: Bano with contact, 12 mmHg on the wall only | if 98145 passes |
+   | 98147 | `iw_contact_edge_A`: variant A, 12 mmHg also on the free viscera surface (deviation from Bano) | if 98145 passes, parallel |
+   | 98148 / 98149 | evaluation of each run, also if failed | after 98146 / 98147 |
+   | 98150 | final `report.md` | after both evaluations |
+
+   New in the report: how far the top of the viscera sinks (`bano_eval.py sink`), compared with the real CT. Both runs use the
+   settings of `iw_contact` plus the two options above.
+
+**How to resume (state 2026-12-24):**
+1. `squeue --me`. If 98150 is gone, everything is finished: read `outputs/bano03/eval_final/report.md` (summary at the top; the text
+   comes from `notes.md` in the same folder). Older version: `report_2026-12-23.md`.
+2. Logs: `outputs/bano03/logs/step-<job>.out`, `eval-<job>.out`, `outputs/bano03/sim/<run>/log.txt`.
+3. If a job crashed for a technical reason: submit it again once with the arguments in the `args` of `checks.json` or point 19,
+   then `sbatch slurm/bano_eval.sbatch run <name>`.
 4. Do not edit `scripts/`, `insufflation/` or `slurm/` in this worktree while jobs are waiting: they read the files when they start.
-5. Next, only together with Adrian: if contact passed, variant A with contact, then viewer; then stop. If it failed, decide
-   first (stop rule of stage 6). No change of stiffness values, no case 10.
+5. Then stop and decide with Adrian. No change of pressure, stiffness, masks or the 1 mm rule, no case 10, no push.
 
 **Old status at the end of the session (2026-12-22 23:05): contact is not stable on the real pig yet.** (superseded by the second day, above) Solved: mesh
 defects (spikes, folds), missed contacts (cone filter), synthetic pressure test passes. Open: (a) the switch from
