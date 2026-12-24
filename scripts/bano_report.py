@@ -136,6 +136,12 @@ def run_state(od, name):
         st["wall_in_viscera"] = f"{wv['n_over_1mm']} wall nodes more than 1 mm inside the viscera (max {wv['max']:.1f} mm)"
     st["why"] = list(dict.fromkeys(why))
     st["state"] = "FAILED" if why else "passed"
+    # the rule looks at the last step only; tets that flip back and forth until the end can pass it by chance
+    end = [q["inverted"] for q in diag if q["t"] > diag[-1]["t"] - 0.5 + 1e-6]
+    st["inverted_steps_at_end"] = [sum(k > 0 for k in end), len(end), max(end)]
+    if st["state"] == "passed" and any(end):
+        st["state"] = "passed at the last step only, not stable"
+        st["why"] = [f"no inverted tets at the last step, but up to {max(end)} in {sum(k > 0 for k in end)} of the last {len(end)} steps (0.5 s)"]
     return st
 
 

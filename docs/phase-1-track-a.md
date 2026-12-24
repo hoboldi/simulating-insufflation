@@ -481,22 +481,28 @@ main cause of the failures. One change at a time:
    New in the report: how far the top of the viscera sinks (`bano_eval.py sink`), compared with the real CT. Both runs use the
    settings of `iw_contact` plus the two options above.
 
-**How to resume (state 2026-12-24):**
-1. `squeue --me`. If 98150 is gone, everything is finished: read `outputs/bano03/eval_final/report.md` (summary at the top; the text
-   comes from `notes.md` in the same folder). Older version: `report_2026-12-23.md`.
-2. Logs: `outputs/bano03/logs/step-<job>.out`, `eval-<job>.out`, `outputs/bano03/sim/<run>/log.txt`.
-3. If a job crashed for a technical reason: submit it again once with the arguments in the `args` of `checks.json` or point 19,
-   then `sbatch slurm/bano_eval.sbatch run <name>`.
-4. Do not edit `scripts/`, `insufflation/` or `slurm/` in this worktree while jobs are waiting: they read the files when they start.
-5. Then stop and decide with Adrian. No change of pressure, stiffness, masks or the 1 mm rule, no case 10, no push.
+   **Result (2026-12-24, 18:40): the fix removes the old error, but two viscera tets now collapse.** Both runs finished (4.6 h and
+   4.2 h, 12 CPUs). No viscera node is on the wrong side of the wall any more. The same two neighbouring tets (20215, 21238, near the
+   diaphragm) flip back and forth until the end in both runs, not in the run before the fix. They hang on one surface node (10636)
+   that belongs to no other tet: its neighbours stay at the wall, it moves inwards, and the surface folds flat there.
+   - 98146 Bano: passes the rule only because its last step has no inverted tet (30 of the last 100 steps have 2). Marked "passed
+     at the last step only, not stable". Not a clean pass.
+   - 98147 variant A: FAILED, 2 inverted tets at the last step.
+   - Not caused by the pressure on the viscera (Bano has none there). Assumption, not tested: with the fix the viscera are squeezed
+     together more at the diaphragm, and this node is the weakest spot of the mesh. The short test ended at t = 2.8 s, before the
+     collapse in the Bano run (3.07 s).
 
-**Old status at the end of the session (2026-12-22 23:05): contact is not stable on the real pig yet.** (superseded by the second day, above) Solved: mesh
-defects (spikes, folds), missed contacts (cone filter), synthetic pressure test passes. Open: (a) the switch from
-the closed gravity state to contact (impact), (b) inverse gravity with contact (pinching at the front-cranial
-corner). Both are large, fast motions of the viscera against the stiff diaphragm with the uncoupled (mass-only)
-contact correction, which ignores the stiffness. Ideas, not tried: slower gravity ramp / more damping in the
-gravity steps; gap 0 at the switch; an exact correction on fewer contacts (decimated collision surfaces with
-LinearSolverConstraintCorrection or PrecomputedConstraintCorrection); separate the thoracic viscera too.
+   **Decisions:** the rule was not changed after seeing the results; `bano_report.py` now also reports inverted tets in the last 0.5 s.
+   No run was repeated (no technical crash) and no second fix was tried (only allowed after a failed short test). The table step of
+   98149 crashed when conda was started; the table was written again with the same script.
+
+**How to resume (state 2026-12-24, 18:40):**
+1. No jobs are running or waiting. Results: `outputs/bano03/eval_final/report.md` (the text comes from `notes.md` in the same folder;
+   write it again with `python scripts/bano_report.py table`, env `sofa`). Older version: `report_2026-12-23.md`.
+2. **To decide with Adrian:** remove the weak spot at node 10636 from the viscera mesh? This changes the mesh, so gravity must run
+   again first, then a longer short test (past t = 3.1 s, also with the load of variant A), then both runs.
+3. A single run again: arguments in `args` of its `checks.json`, then `sbatch slurm/bano_eval.sbatch run <name>`.
+4. No change of pressure, stiffness, masks or the 1 mm rule, no case 10, no push.
 
 **How to resume stage 6 (state 2026-12-22 23:05):** check job 98021. If `outputs/bano03/sim/full_contact_g/checks.json`
 passes (0 inverted, at rest, < 1 mm inside): make the table with `scripts/bano_table_contact.py` (sofa env; do nothing / Bano tied /
