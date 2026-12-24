@@ -511,11 +511,11 @@ main cause of the failures. One change at a time:
 
    | Job | What | Starts |
    |---|---|---|
-   | 98174 | gravity with contact, `nw_gravity` | started 22:13 |
-   | 98175 | bonded run with its own gravity, `nw_tied` | started 22:13 |
-   | 98176 / 98177 | short tests `test_nw_bano` / `test_nw_A` | if 98174 passes |
-   | 98178 | `nw_contact`: Bano with contact | if 98174 passes, after both tests (also if they fail) |
-   | 98179 | `nw_contact_A`: variant A (deviation from Bano) | as 98178, parallel |
+   | 98174 | gravity with contact, `nw_gravity` | FAILED the 1 mm rule |
+   | 98175 | bonded run with its own gravity, `nw_tied` | passed |
+   | 98176 / 98177 | short tests `test_nw_bano` / `test_nw_A` | not run (98174 failed) |
+   | 98178 | `nw_contact`: Bano with contact | not run |
+   | 98179 | `nw_contact_A`: variant A (deviation from Bano) | not run |
    | 98180 | diagnosis of the gravity step | after 98174 |
    | 98181, 98183, 98184 | evaluation of `nw_tied`, `nw_contact`, `nw_contact_A`, also if failed | after each run |
    | 98182 / 98185 | `report.md` after the short tests / final | after the tests / after all evaluations |
@@ -523,12 +523,23 @@ main cause of the failures. One change at a time:
    The full runs do not depend on the result of the short tests: this is the last fix, and without them there would be no rows to
    compare. Expected time (from the old runs): gravity 2 h, tests 0.5 h, full runs about 5 h.
 
-**How to resume (state 2026-12-24, 22:20):**
-1. `squeue --me`. If 98185 is gone, everything is finished: read `outputs/bano03/eval_final/report.md`. It is written by the jobs; the
+   **Result (2026-12-25 00:20): the chain stopped at the gravity step.** Numbers: `docs/local/phase-1-track-a-findings.md`.
+   - 98175 `nw_tied`: passed, no inverted tets in the final hold. Almost the same distances as on the old mesh.
+   - 98174 `nw_gravity`: FAILED the 1 mm rule, 2 viscera nodes on the wrong side of the wall. 98176-98179 were never started.
+   - So the mesh rule is **not tested with contact**. There is no valid contact run on the new mesh.
+   - Probable cause (not tested with a run): `--contact-ridge-deg` acts only on the insufflation step; the gravity steps have no edge
+     contacts, so nodes can still fall through at a ridge there. One node was still on the correct side after the first gravity check. The
+     other was already on the wrong side in the old `iw_gravity`, which passed only because its depth was just below the limit.
+     Both are far from the changed tets.
+   - Not repeated: no technical crash, and edge contacts in the gravity step would be a new fix. Open decision for Adrian.
+
+**How to resume (state 2026-12-25, 00:25):** all jobs are finished, nothing is waiting. Work stopped on purpose; next step only after
+Adrian decides (proposal: edge contacts in the gravity steps too, then the same chain again).
+1. Read `outputs/bano03/eval_final/report.md`. It is written by the jobs; the
    fixed text comes from `notes.md`. Write it again: `python scripts/bano_report.py table` (env `sofa`).
 2. Logs: `outputs/bano03/logs/step-<job>.out`, `eval-<job>.out`, `outputs/bano03/sim/<run>/log.txt`.
 3. Do not edit `scripts/`, `insufflation/`, `slurm/` or `configs/` in this worktree while jobs wait: they read the files when they start.
-4. This was the last fix. After it: stop, whatever the result, and decide with Adrian. No change of pressure, stiffness, masks or
+4. No change of pressure, stiffness, masks or
    the 1 mm rule, no case 10, no push.
 
 **How to resume stage 6 (state 2026-12-22 23:05):** check job 98021. If `outputs/bano03/sim/full_contact_g/checks.json`
