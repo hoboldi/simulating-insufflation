@@ -466,7 +466,10 @@ main cause of the failures. One change at a time:
    2.2 mm), because contact would hold them there; chosen instead of repeating the gravity step. Mesh, gravity state, pressure,
    stiffness, masks and the 1 mm rule are unchanged.
    **Short test:** `--replay-from iw_contact --replay-t 1.4` restarts from the saved frame before the nodes fall.
-   98144 `test_edge_old` = old settings (must reproduce the fall), 98145 `test_edge_new` = with the fix. Result: see `checks.json` of both runs.
+   98144 `test_edge_old` = old settings (must reproduce the fall), 98145 `test_edge_new` = with the fix.
+   Result: the old settings lose the same 4 nodes again (max 5.7 mm, FAILED); with the fix no viscera node is on the wrong side in
+   any checked frame (every 0.2 s), 0 inverted, PASSED. So no second fix was needed. Seen in both tests, not a criterion: 2 wall
+   nodes up to 5 mm inside the viscera; probably the same effect the other way round (ridges of the viscera), not checked.
 
    | Job | What | Starts |
    |---|---|---|
