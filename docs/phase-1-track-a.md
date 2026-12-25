@@ -567,8 +567,8 @@ main cause of the failures. One change at a time:
    | `gt_old0` (98187) | old | node 10516 slips through at t = 0.02 s and stays inside |
    | `gt_new0` (98189) | new | passed to t = 0.60 s: node 10516 stays on the free side, no node > 1 mm inside, no inverted tets |
    | `gt_old1` (98188) | old | node 10516 slips through at t = 0.02 s, node 10341 at t = 0.20 s |
-   | `gt_new1` (98190) | new | to t = 0.20 s: still running |
-   | `gt_new1b` (98203) | new | continues `gt_new1` from t = 0.20 s (velocity 0) to 0.45 s: waiting |
+   | `gt_new1` (98190) | new | passed to t = 0.20 s: no node inside the wall, no inverted tets, both nodes on the free side |
+   | `gt_new1b` (98203) | new | passed, continues `gt_new1` from t = 0.20 s (velocity 0) to 0.45 s: no node inside the wall, no inverted tets, both nodes on the free side (gate script crashed on the node, repeated by hand) |
 
    `gt_new1` was submitted before the control showed that node 10341 slips only at 0.20 s, so alone it does not cover that place.
    `gt_new1b` does, but it runs in parallel to the first hours of the gravity step 98191 and not before it, because submitted jobs were not to be
