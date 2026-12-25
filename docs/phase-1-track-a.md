@@ -595,6 +595,10 @@ main cause of the failures. One change at a time:
    | 98198 / 98199 | evaluation of the two runs, also if failed | after 98194 / 98195 |
    | 98200 | final report + result block below | after everything |
 
+   **Gravity step `sc_gravity` (98191): passed** (2026-12-25, 16:50, 13.6 h). No viscera node inside the wall, no inverted tets, at rest.
+   The rule counts viscera nodes inside the wall. In the other direction, one wall node lies 2.2 mm inside the viscera; this is reported, but no pass rule.
+   The short tests 98192 / 98193 started at 16:54.
+
    **Known small error in the report script** (found after submitting; not changed, because the waiting jobs use it): `in_queue` also finds a
    run that is only named as an input of another job. So the table step of 98197, 98198 or 98199 can stop with an IndexError while other
    jobs still wait or run. The distances are saved before that step, and 98200 runs when no other job is left, so the final report is not affected.
