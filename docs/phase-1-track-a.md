@@ -533,14 +533,91 @@ main cause of the failures. One change at a time:
      Both are far from the changed tets.
    - Not repeated: no technical crash, and edge contacts in the gravity step would be a new fix. Open decision for Adrian.
 
-**How to resume (state 2026-12-25, 00:25):** all jobs are finished, nothing is waiting. Work stopped on purpose; next step only after
-Adrian decides (proposal: edge contacts in the gravity steps too, then the same chain again).
-1. Read `outputs/bano03/eval_final/report.md`. It is written by the jobs; the
-   fixed text comes from `notes.md`. Write it again: `python scripts/bano_report.py table` (env `sofa`).
+21. **Same contact settings in every step** (2026-12-25, approved by Adrian as the completion of point 19; last run for case 03).
+   Checked in the code: the gravity steps differed from the insufflation step in more than the edge contacts:
+
+   | Setting | Gravity steps before | Now in ALL steps |
+   |---|---|---|
+   | Collision models, wall / viscera | Triangle / Point (one-sided) | Triangle,Point / Triangle,Point (both sides) |
+   | Edge contacts on wall ridges | none | above 3 deg in the CT or start shape |
+   | Start repair (viscera nodes on the wrong side) | none | on |
+   | Time step (large part of the cause in point 12) | 0.02 s | 0.01 s |
+   | Collision surfaces | `--contact-nodes 1000 --collision-dist 1.0` | same |
+   | Contact distance / alarm distance | 1.0 / 2.0 mm | same |
+   | Friction | 0 | same |
+   | Search | LocalMinDistance, cone filter off | same |
+   | Contact correction | exact (`linear`) | same |
+   | Contact solver | block Gauss-Seidel, at most 1000 iterations, tolerance 1e-6 | same |
+   | Damping | Rayleigh mass 10, stiffness 0.05 | same |
+
+   All steps means: inverse gravity, both gravity checks, both short tests, Bano, variant A. The bonded run has no contact.
+   In the code, `prepare_contact` in `bano_sim.py` is now the only place that sets up the contact of a step. It writes the settings
+   of every step to `checks.json` (`contact_settings`) and stops the run if a step differs from the others or from the gravity run
+   it starts from. A gravity run without recorded settings (older runs) is refused.
+   Masks, mesh, pressure and stiffness are unchanged.
+
+   **Not a contact setting, but changed (decision):** the gravity checks now end by the same rest rule as the insufflation: at least 2 s at
+   full load, then stop when 99 % of the nodes moved less than 0.1 mm in 0.5 s (`--gravity-stop-motion 0.1`), instead of always 5 s.
+   Reason: with the slit almost closed there are three times as many contacts, and a step took about 290 s instead of 20 s in the old runs.
+
+   <!-- gt -->**Short gravity tests** (start at the CT shape, the gravity-free shape of `nw_gravity`): with the old settings, node 10516 is through the wall in the
+   first step (t = 0.02 s; the nodes move up to 180 mm/s there) and stays there. Results with the new settings: see the GATE lines in `outputs/bano03/logs/step-98189.out` and
+   `step-98190.out`. The chain only starts if both pass.<!-- /gt -->
+
+   **Rule for a slightly missed gravity step (Adrian, before the run):** if only the 1 mm rule is missed, by at most 5 viscera nodes, none
+   deeper than 3 mm, and no tet is inverted, Bano and variant A still run, but are labelled "FAILED: gravity step"
+   (`gravity_verdict` in `bano_gate.py`). Anything worse stops the chain. The 1 mm rule itself is unchanged.
+
+   **Jobs** (2026-12-25, 12 CPUs each; expected about 1 to 2 days in total, no session needed):
+
+   | Job | What | Starts |
+   |---|---|---|
+   | 98187 / 98188 | short gravity tests with the OLD settings (control), `gt_old0` / `gt_old1` | at once |
+   | 98189 / 98190 | short gravity tests with the new settings, `gt_new0` / `gt_new1` | at once |
+   | 98191 | gravity, `sc_gravity` | if 98189 and 98190 pass |
+   | 98192 / 98193 | short tests `test_sc_bano` / `test_sc_A` (t = 1.4 to 4.0 s, past the old flips) | if 98191 passes or misses only slightly |
+   | 98194 / 98195 | `sc_contact` (Bano) / `sc_contact_A` (variant A), parallel | same, after both short tests (also if these fail) |
+   | 98196 | diagnosis of the gravity step | after 98191 |
+   | 98197 | report after the short tests | after 98192 and 98193 |
+   | 98198 / 98199 | evaluation of the two runs, also if failed | after 98194 / 98195 |
+   | 98200 | final report + result block below | after everything |
+
+   **Known small error in the report script** (found after submitting; not changed, because the waiting jobs use it): `in_queue` also finds a
+   run that is only named as an input of another job. So the table step of 98197, 98198 or 98199 can stop with an IndexError while other
+   jobs still wait or run. The distances are saved before that step, and 98200 runs when no other job is left, so the final report is not affected.
+
+   **Result:**
+<!-- result sc: start -->
+Not finished yet. The last job of the chain replaces this block.
+<!-- result sc: end -->
+
+22. **Debug viewer** (2026-12-25, `insufflation/debug_viewer.py`, new file; reads saved files only, starts no simulation, writes nothing).
+
+   ```bash
+   .venv/bin/python -m insufflation.debug_viewer          # port 8083, then open it in the Ports tab of VS Code
+   .venv/bin/python -m insufflation.debug_viewer --list   # which data exists, what is missing (no server)
+   ```
+
+   Runs are grouped by Stand 1 / 2 / 3, plus a group with the gravity steps and short tests. Five views: Segmentation, Mesh, Simulation,
+   Problems, Evaluation. New runs appear by themselves (checked every 30 s). Passed / failed uses the rules of the report. About 0.7 GB RAM.
+   Tested with failed runs (`iw_contact`, `iw_contact_edge_A`, `full_contact`): counts of inverted tets and penetrating points and the
+   mean errors are the same as in the report. Checked in a headless browser, not on a normal screen.
+
+   **Data that is missing** (the viewer says so):
+   - `full_contact` (first contact try, Stand 2): no time data, only start and last state.
+   - `iw_gravity`, `nw_gravity`: no time data, only the final state. The new gravity steps save their states.
+   - `full_smooth2`, `full_smooth2_pvisc2`: inverted tets not saved per step, so they are counted at the 26 saved states.
+   - `s3_full_dt01`: never evaluated against the real CT.
+   - Stand 2 has no own bonded run or variant A: both use the mesh of the first segmentation; only the real CT masks they are compared
+     with are the corrected ones. The viewer shows this at the run.
+
+**How to resume (state 2026-12-25, 02:35):** work on case 03 ends with this chain: no further fix and no further run for case 03.
+1. `squeue --me`. If the final job is gone, everything is finished: the result block above and `outputs/bano03/eval_final/report.md` are written
+   by the jobs (not committed). The fixed text of the report comes from `notes.md`. Write again: `python scripts/bano_report.py table`,
+   then `python scripts/bano_report.py docs` (env `sofa`).
 2. Logs: `outputs/bano03/logs/step-<job>.out`, `eval-<job>.out`, `outputs/bano03/sim/<run>/log.txt`.
 3. Do not edit `scripts/`, `insufflation/`, `slurm/` or `configs/` in this worktree while jobs wait: they read the files when they start.
-4. No change of pressure, stiffness, masks or
-   the 1 mm rule, no case 10, no push.
+4. No change of pressure, stiffness, masks or the 1 mm rule, no case 10, no push.
 
 **How to resume stage 6 (state 2026-12-22 23:05):** check job 98021. If `outputs/bano03/sim/full_contact_g/checks.json`
 passes (0 inverted, at rest, < 1 mm inside): make the table with `scripts/bano_table_contact.py` (sofa env; do nothing / Bano tied /
