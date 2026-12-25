@@ -597,6 +597,8 @@ main cause of the failures. One change at a time:
 
    **Gravity step `sc_gravity` (98191): passed** (2026-12-25, 16:50, 13.6 h). No viscera node inside the wall, no inverted tets, at rest.
    The rule counts viscera nodes inside the wall. In the other direction, one wall node lies 2.2 mm inside the viscera; this is reported, but no pass rule.
+   Limitation: a run can pass although single wall nodes lie more than 1 mm inside the viscera. `report.md` lists this for Bano and variant A
+   (text in `notes.md`; the numbers of the full runs are written by the last job under "State of the runs").
    Short tests `test_sc_bano` / `test_sc_A` (98192 / 98193): both **passed** (17:20), 0 inverted tets in all 201 steps at full pressure, past the old flips.
    They start from the shape of an old run at t = 1.4 s. The main runs 98194 / 98195 started at 17:19.
 
