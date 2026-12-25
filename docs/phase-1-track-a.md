@@ -560,9 +560,22 @@ main cause of the failures. One change at a time:
    full load, then stop when 99 % of the nodes moved less than 0.1 mm in 0.5 s (`--gravity-stop-motion 0.1`), instead of always 5 s.
    Reason: with the slit almost closed there are three times as many contacts, and a step took about 290 s instead of 20 s in the old runs.
 
-   <!-- gt -->**Short gravity tests** (start at the CT shape, the gravity-free shape of `nw_gravity`): with the old settings, node 10516 is through the wall in the
-   first step (t = 0.02 s; the nodes move up to 180 mm/s there) and stays there. Results with the new settings: see the GATE lines in `outputs/bano03/logs/step-98189.out` and
-   `step-98190.out`. The chain only starts if both pass.<!-- /gt -->
+   <!-- gt -->**Short gravity tests** (gravity checks of `nw_gravity` repeated from the CT shape, every step saved; old = control):
+
+   | Test | Settings | Result |
+   |---|---|---|
+   | `gt_old0` (98187) | old | node 10516 slips through at t = 0.02 s and stays inside |
+   | `gt_new0` (98189) | new | passed to t = 0.60 s: node 10516 stays on the free side, no node > 1 mm inside, no inverted tets |
+   | `gt_old1` (98188) | old | node 10516 slips through at t = 0.02 s, node 10341 at t = 0.20 s |
+   | `gt_new1` (98190) | new | to t = 0.20 s: still running |
+   | `gt_new1b` (98203) | new | continues `gt_new1` from t = 0.20 s (velocity 0) to 0.45 s: waiting |
+
+   `gt_new1` was submitted before the control showed that node 10341 slips only at 0.20 s, so alone it does not cover that place.
+   `gt_new1b` does, but it runs in parallel to the first hours of the gravity step 98191 and not before it, because submitted jobs were not to be
+   touched. If it fails, the gate of the gravity step decides, as planned. The gate script of 98188 crashed (segmentation fault on corellia); it was repeated by hand.
+
+   **Rescue job** 98202 (`slurm/bano_rescue.sbatch`, new file): starts only if 98191 does not end cleanly. If only a program crashed (seen twice on
+   corellia), it repeats the gate and submits the rest of the chain again, once. If gravity really failed its rule, it starts nothing.<!-- /gt -->
 
    **Rule for a slightly missed gravity step (Adrian, before the run):** if only the 1 mm rule is missed, by at most 5 viscera nodes, none
    deeper than 3 mm, and no tet is inverted, Bano and variant A still run, but are labelled "FAILED: gravity step"
