@@ -4,6 +4,7 @@ chain on a failed step (bano_sim.py itself ends with 0 also after a failed run).
     python scripts/bano_gate.py mesh contact_coarse_smooth3_iw [--labels-suffix _innerwall]
     python scripts/bano_gate.py gravity iw_gravity
     python scripts/bano_gate.py full iw_contact
+    python scripts/bano_gate.py gravtest gt_new0 --track 10516
 """
 
 from __future__ import annotations
@@ -111,15 +112,73 @@ def gate_sim(cfg, name, mode):
     return bad
 
 
+def gravity_verdict(cfg, name):
+    """passed | slight | failed, reasons. slight (Adrian, 2026-12-25): only the 1 mm rule is missed, by at most 5 viscera
+    nodes, none deeper than 3 mm, no inverted tets. The rule itself is unchanged: slight is NOT passed, but the following
+    runs still start and are labelled "FAILED: gravity step"."""
+    bad = gate_sim(cfg, name, "gravity")
+    if not bad:
+        return "passed", []
+    d = out_dir(cfg) / "sim" / name
+    if not (d / "result.npz").is_file() or any("viscera penetrate the wall" not in b for b in bad):
+        return "failed", bad
+    c = json.loads((d / "checks.json").read_text())["runs"]["gravity_fixed_point"][-1]["checks"]
+    p = c["viscera_penetration_mm"]
+    ok = p["n_over_1mm"] <= 5 and p["max"] <= 3.0 and not c["inverted"]
+    return ("slight" if ok else "failed"), [f"{p['n_over_1mm']} viscera nodes more than 1 mm inside the wall (max {p['max']:.2f} mm)", *bad]
+
+
+def gate_gravtest(cfg, name, track):
+    """Short gravity test: the tracked nodes never end up inside the wall, no inverted tets, and at the end not more than
+    the slight limit of gravity_verdict (5 nodes, 3 mm)."""
+    from insufflation.contact_mesh import body_of, points_in_tets
+    from insufflation.sim.sofa_scene import penetration_depth, tet_volumes
+
+    d = out_dir(cfg) / "sim" / name
+    if not (d / "result.npz").is_file():
+        return ["no result.npz"]
+    ck, r = json.loads((d / "checks.json").read_text()), np.load(d / "result.npz")
+    m = np.load(out_dir(cfg) / "mesh" / f"{ck['mesh']}.npz")
+    t, fw, fa = m["tets"], m["crack_free_wall"], m["crack_free_abdo"]
+    wall = t[body_of(m["tet_label"]) == 0]
+    q = np.setdiff1d(np.unique(fa), np.intersect1d(fa, fw))
+    s0, bad, ref = np.sign(tet_volumes(r["rest"], t)), [], np.vstack([fw, m["crack_attached_wall"]])
+    if ck["runs"]["gravity_test"]["status"] != "ok":
+        bad.append(ck["runs"]["gravity_test"]["status"])
+    for x, tm in zip(r["frames"].astype(float), r["times"]):
+        ins = points_in_tets(x, wall, x[q])
+        dep = np.where(ins, np.abs(penetration_depth(x, ref, x[q])), 0.0)
+        inv = int((np.sign(tet_volumes(x, t)) != s0).sum())
+        tr = {int(k): (round(float(dep[q == k][0]), 2) if ins[q == k][0] else "free side") for k in track}
+        print(f"t={tm:.2f} s: {int(ins.sum())} nodes inside the wall, {int((dep > 1).sum())} > 1 mm, max {dep.max():.2f} mm, "
+              f"{inv} inverted tets; tracked {tr}")
+    if inv:
+        bad.append(f"{inv} inverted tets")
+    if (dep > 1).sum() > 5 or dep.max() > 3:
+        bad.append(f"{int((dep > 1).sum())} nodes > 1 mm inside the wall, max {dep.max():.2f} mm")
+    bad += [f"tracked node {k} inside the wall at the end" for k in track if ins[q == k][0]]
+    return bad
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["mesh", "gravity", "full"])
+    ap.add_argument("what", choices=["mesh", "gravity", "full", "gravtest"])
+    ap.add_argument("--track", default="10341,10516")
     ap.add_argument("name")
     ap.add_argument("--labels-suffix", default="")
     ap.add_argument("--config", default=None)
     a = ap.parse_args()
     cfg = load_config(a.config)
-    bad = gate_mesh(cfg, a.name, a.labels_suffix) if a.what == "mesh" else gate_sim(cfg, a.name, a.what)
+    if a.what == "gravity":
+        v, why = gravity_verdict(cfg, a.name)
+        txt = {"passed": "PASSED", "failed": f"FAILED {why}",
+               "slight": f"FAILED, but only slightly: {why}. The contact runs start and are labelled FAILED: gravity step"}
+        print(f"GATE gravity {a.name}: {txt[v]}", flush=True)
+        sys.exit(1 if v == "failed" else 0)
+    if a.what == "gravtest":
+        bad = gate_gravtest(cfg, a.name, [int(k) for k in a.track.split(",")])
+    else:
+        bad = gate_mesh(cfg, a.name, a.labels_suffix) if a.what == "mesh" else gate_sim(cfg, a.name, a.what)
     print(f"GATE {a.what} {a.name}: " + ("PASSED" if not bad else f"FAILED {sorted(set(bad))}"), flush=True)
     sys.exit(1 if bad else 0)
 

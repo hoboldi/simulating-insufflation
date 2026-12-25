@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -133,8 +134,9 @@ def repair_start(mesh, x, dist_mm):
     """Move viscera nodes that lie inside the wall to dist_mm in front of the closest inner wall face."""
     from insufflation.contact_mesh import body_of, points_in_tets
     fw, fa = mesh["free_wall"], mesh["free_abdo"]
+    wall = mesh["tets"][body_of(mesh["tet_label"]) == 0]
     q = np.setdiff1d(np.unique(fa), np.intersect1d(fa, fw))
-    bad = q[points_in_tets(x, mesh["tets"][body_of(mesh["tet_label"]) == 0], x[q])]
+    bad = q[points_in_tets(x, wall, x[q])]
     x, info = x.copy(), []
     a, b, c = x[fw[:, 0]], x[fw[:, 1]], x[fw[:, 2]]
     n = np.cross(b - a, c - a)
@@ -142,14 +144,53 @@ def repair_start(mesh, x, dist_mm):
     for i in bad:
         cp = S.closest_on_triangles(np.repeat(x[i][None], len(fw), 0), a, b, c)
         j = int(np.argmin(np.linalg.norm(cp - x[i], axis=1)))
-        new = cp[j] + dist_mm * n[j]
-        info.append({"node": int(i), "depth_mm": round(float(np.linalg.norm(cp[j] - x[i])), 3),
-                     "moved_mm": round(float(np.linalg.norm(new - x[i])), 3)})
-        x[i] = new
-    still = q[points_in_tets(x, mesh["tets"][body_of(mesh["tet_label"]) == 0], x[q])]
-    flips = int((np.sign(S.tet_volumes(x, mesh["tets"])) != np.sign(S.tet_volumes(mesh["points"], mesh["tets"]))).sum())
-    assert len(still) == 0 and flips == 0, f"repair of the start state failed: {still}, {flips} inverted tets"
+        old, own = x[i].copy(), mesh["tets"][(mesh["tets"] == i).any(1)]
+        d = {"node": int(i), "depth_mm": round(float(np.linalg.norm(cp[j] - old)), 3), "moved_mm": 0.0}
+        # full distance if possible, else closer to the wall; a node that cannot be moved without inverting a tet or
+        # without landing in the wall again stays where it is (reported, no abort)
+        for f in (1.0, 0.5, 0.25):
+            x[i] = cp[j] + f * dist_mm * n[j]
+            flips = (np.sign(S.tet_volumes(x, own)) != np.sign(S.tet_volumes(mesh["points"], own))).any()
+            if not flips and not points_in_tets(x, wall, x[i][None])[0]:
+                d["moved_mm"] = round(float(np.linalg.norm(x[i] - old)), 3)
+                break
+        else:
+            x[i], d["not_repaired"] = old, True
+        info.append(d)
     return x, info
+
+
+def prepare_contact(mesh, start, a, sc, log, summary, label):
+    """The ONLY place where the contact of a load step is set up. Every step (inverse gravity, gravity checks, gravity
+    test, short tests, insufflation) goes through it, so all have the same collision surfaces, models, distances, edge
+    contacts and start repair. The settings are written to checks.json; a different setting stops the run."""
+    if "contact" not in mesh:
+        return mesh, start
+    m, c = dict(mesh), dict(mesh["contact"])
+    if a.repair_start:
+        start, info = repair_start(mesh, start, float(c["contact_mm"]))
+        summary.setdefault("repair_start", {})[label] = info
+        log(f"[{label}] viscera nodes on the wrong side at the start, moved back to the free side: {info}")
+    if a.contact_ridge_deg is not None:
+        from insufflation.collision_surface import ridge_edges
+        wf = c["wall_faces"]
+        e = ridge_edges(mesh["points"], wf, a.contact_ridge_deg) | ridge_edges(start, wf, a.contact_ridge_deg)
+        c["wall_ridges"] = np.array(sorted(e), np.int64)
+        log(f"[{label}] edge contacts: {len(e)} ridge edges of the wall (> {a.contact_ridge_deg} deg in the CT or start shape)")
+    m["contact"] = c
+    h = hashlib.sha256(np.asarray(c["wall_faces"], np.int64).tobytes() + np.asarray(c["visc_faces"], np.int64).tobytes())
+    sig = {"collision_surfaces": h.hexdigest()[:12], "models": {k: list(v) for k, v in c.get("models", {}).items()},
+           "alarm_mm": c["alarm_mm"], "contact_mm": c["contact_mm"], "mu": c["mu"], "intersection": c["intersection"],
+           "lmd_filter": c["lmd_filter"], "correction": c["correction"], "gs_iterations": c.get("gs_iterations", 1000),
+           "gs_tolerance": c.get("gs_tolerance", 1e-6), "edge_contacts_above_deg": a.contact_ridge_deg,
+           "start_repair": bool(a.repair_start), "dt_s": sc["dt"], "rayleigh_mass": sc["rayleigh_mass"],
+           "rayleigh_stiffness": sc["rayleigh_stiffness"]}
+    done = summary.setdefault("contact_settings", {})
+    for other, s in done.items():
+        assert s == sig, f"contact settings of '{label}' differ from '{other}': {sig} / {s}"
+    done[label] = sig
+    log(f"[{label}] contact settings: {json.dumps(sig)}")
+    return m, start
 
 
 def cavity_volume_ml(mesh, x):
@@ -169,7 +210,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=None)
     ap.add_argument("--mesh", default="tied_coarse")
-    ap.add_argument("--steps", default="full", choices=["pressure", "gravity", "full"])
+    ap.add_argument("--steps", default="full", choices=["pressure", "gravity", "full", "gravtest"])
     ap.add_argument("--name", default=None)
     ap.add_argument("--pressure-mmhg", type=float, default=None)
     ap.add_argument("--E-viscera", type=float, default=None)
@@ -214,7 +255,12 @@ def main():
                          "the last 0.5 s, but hold the full load for at least 2 s")
     ap.add_argument("--contact-ridge-deg", type=float, default=None,
                     help="add edge contacts of the wall where its collision surface forms a ridge above this angle")
-    ap.add_argument("--repair-start", action="store_true", help="insufflation: move viscera nodes that start on the "
+    ap.add_argument("--gravity-stop-motion", type=float, default=None,
+                    help="gravity steps: same rest rule as --stop-motion (at least 2 s at full gravity)")
+    ap.add_argument("--gravity-test", default=None, help="--steps gravtest: RUN:IT = repeat the gravity check IT of RUN "
+                    "(its gravity-free shape, start at the CT shape) for --duration s and save every --record-every steps")
+    ap.add_argument("--gravity-test-start", default=None, help="gravtest: RUN:T = start at the frame at time T of this gravtest")
+    ap.add_argument("--repair-start", action="store_true", help="every contact step: move viscera nodes that start on the "
                     "wrong side of the inner wall back to the free side (contact distance); contact would hold them there")
     ap.add_argument("--replay-from", default=None, help="short test: start from the saved frame of this run at --replay-t")
     ap.add_argument("--replay-t", type=float, default=0.0)
@@ -346,10 +392,36 @@ def main():
     rest, start = x_ct.copy(), x_ct.copy()
     use_g = a.steps in ("gravity", "full") and not a.no_gravity
 
+    if a.steps == "gravtest":
+        run, it = a.gravity_test.split(":")
+        pd = out_dir(cfg) / "sim" / run
+        # RUN had 2 checks: it0 uses the first guess, the last check uses rest.npy (contact mesh without closed cut)
+        rest = np.load(pd / ("rest_inverse_gravity.npy" if int(it) == 0 else "rest.npy"))
+        t0 = 0.0
+        if a.gravity_test_start:
+            r0, t0 = a.gravity_test_start.split(":")
+            z = np.load(out_dir(cfg) / "sim" / r0 / "result.npz")
+            assert np.array_equal(z["rest"], rest), "other gravity-free shape"
+            i = int(np.argmin(np.abs(z["times"] - float(t0))))
+            start, t0 = z["frames"][i].astype(float), float(z["times"][i])
+        log(f"SHORT GRAVITY TEST: gravity check it{it} of {run}, start at t = {t0:.2f} s")
+        mi, start = prepare_contact(mesh, start, a, sc, log, summary, "gravity test")
+        r = S.run(mi, sc, rest=rest, start=start, gravity_vec=g, gravity_ramp=False, pressure_pa=0.0, duration_s=t0 + dur,
+                  ramp_s=0.0, label="gravity test", log=log, t_start=t0)
+        summary["runs"]["gravity_test"] = {k: r[k] for k in ("status", "seconds", "checks")}
+        save_json(d / "diag_gravity_test.json", r["diag"])
+        save_json(d / "checks.json", summary)
+        np.savez_compressed(d / "result.npz", rest=rest, start=start, final=r["final"], frames=r["frames"], times=r["times"], ct=x_ct)
+        return
+
     if use_g and a.reuse_gravity:
         prev = np.load(out_dir(cfg) / "sim" / a.reuse_gravity / "result.npz")
         assert prev["rest"].shape == x_ct.shape, "mesh differs"
         rest, start = prev["rest"], prev["start"]
+        if a.contact:  # start with the settings of the gravity run: prepare_contact stops if this run differs
+            ps = json.loads((out_dir(cfg) / "sim" / a.reuse_gravity / "checks.json").read_text()).get("contact_settings")
+            assert ps, f"{a.reuse_gravity} has no recorded contact settings (older run with other settings)"
+            summary["contact_settings"] = {f"{a.reuse_gravity}: {k}": v for k, v in ps.items()}
         summary["reused_gravity_from"] = a.reuse_gravity
         log(f"reusing rest shape and gravity state from {a.reuse_gravity}")
     elif use_g:
@@ -360,6 +432,7 @@ def main():
         if close and a.contact:
             log("contact run: inverse gravity and gravity check with the cut CLOSED (viscera tied); contact from the "
                 "insufflation step on [A]")
+        sg = dict(sc, stop_motion_mm=a.gravity_stop_motion or 0.0, stop_motion_gravity=True)
         g_ramp = a.gravity_ramp if a.gravity_ramp is not None else sc["ramp_s"]
         g_dur = g_ramp + a.gravity_settle if a.gravity_settle is not None else g_ramp + dur - sc["ramp_s"]
         it0 = 0
@@ -379,7 +452,8 @@ def main():
             summary["rest_from"] = a.rest_from
         else:
             sign = -1.0 if a.gravity_method == "inverse" else 1.0
-            r = S.run(mc, sc, rest=x_ct, start=x_ct, gravity_vec=sign * g, gravity_ramp=True, pressure_pa=0.0,
+            mi, xi = prepare_contact(mc, x_ct, a, sc, log, summary, "inverse gravity")
+            r = S.run(mi, sg, rest=x_ct, start=xi, gravity_vec=sign * g, gravity_ramp=True, pressure_pa=0.0,
                       duration_s=g_dur, ramp_s=g_ramp, label=f"{a.gravity_method} gravity", log=log)
             summary["runs"]["inverse_gravity"] = {k: r[k] for k in ("status", "seconds", "checks")}
             summary["gravity_method"] = a.gravity_method
@@ -402,7 +476,8 @@ def main():
             if from_ct:
                 bad = int((np.sign(S.tet_volumes(rest, mc["tets"])) != np.sign(S.tet_volumes(x_ct, mc["tets"]))).sum())
                 log(f"gravity check it{it}: rest shape has {bad} inverted tets (against the CT mesh)")
-            rg = S.run(mc, sc, rest=rest, start=x_ct if from_ct else rest, gravity_vec=g, gravity_ramp=not from_ct,
+            mi, xi = prepare_contact(mc, x_ct if from_ct else rest, a, sc, log, summary, f"gravity check it{it}")
+            rg = S.run(mi, sg, rest=rest, start=xi, gravity_vec=g, gravity_ramp=not from_ct,
                        pressure_pa=0.0, duration_s=g_dur, ramp_s=g_ramp if not from_ct else 0.0, label=f"gravity check it{it}", log=log)
             xg_full = rg["final"][mc["dup2orig"]] if "dup2orig" in mc else rg["final"]
             err = np.linalg.norm(xg_full - x_ct, axis=1)
@@ -417,6 +492,8 @@ def main():
             if it < sc["gravity_fixed_point_iters"]:
                 rest = rest - (x_g - x_ct)
             np.save(d / f"gravity_state_it{it}.npy", x_g)
+            np.savez_compressed(d / f"gravity_frames_it{it}.npz", frames=rg["frames"], times=rg["times"])
+            save_json(d / f"diag_gravity_check_it{it}.json", rg["diag"])
             summary["runs"]["gravity_fixed_point"] = hist
             save_json(d / "checks.json", summary)
         summary["runs"]["gravity_fixed_point"] = hist
@@ -444,16 +521,7 @@ def main():
             log(f"displacement of {a.replay_from} moved from mesh {old_mesh} to this mesh: {info}")
         log(f"SHORT TEST: start from {a.replay_from} at t = {a.replay_t:.2f} s with velocity 0")
         summary["replay"] = [a.replay_from, a.replay_t]
-    if a.repair_start:
-        start, info = repair_start(mesh, start, float(mesh["contact"]["contact_mm"]))
-        summary["repair_start"] = info
-        log(f"start state: viscera nodes on the wrong side moved back to the free side: {info}")
-    if a.contact_ridge_deg is not None:
-        from insufflation.collision_surface import ridge_edges
-        wf = mesh["contact"]["wall_faces"]
-        e = ridge_edges(x_ct, wf, a.contact_ridge_deg) | ridge_edges(start, wf, a.contact_ridge_deg)
-        mesh["contact"]["wall_ridges"] = np.array(sorted(e), np.int64)
-        log(f"edge contacts: {len(e)} ridge edges of the wall (> {a.contact_ridge_deg} deg in the CT or start shape)")
+    mesh, start = prepare_contact(mesh, start, a, sc, log, summary, "insufflation")
     p_pa = p_mmhg * S.MMHG_TO_PA
     r = S.run(mesh, sc, rest=rest, start=start, gravity_vec=(g if use_g else 0 * g), gravity_ramp=False,
               pressure_pa=p_pa, duration_s=dur, ramp_s=sc["ramp_s"], label="insufflation", log=log,

@@ -3,7 +3,8 @@
 # Usage: sbatch slurm/bano_eval.sbatch baseline                      surfaces + "do nothing" + table
 #        sbatch --dependency=afterany:<job> slurm/bano_eval.sbatch run <name>        one run (also a failed one) + table
 #        sbatch slurm/bano_eval.sbatch table                         only write the report again
-#        sbatch --dependency=afterany:<job> slurm/bano_eval.sbatch gravity <name> <contact job>
+#        sbatch slurm/bano_eval.sbatch final                         table + result block in the docs (last job)
+#        sbatch --dependency=afterany:<job> slurm/bano_eval.sbatch gravity <name> [<contact job>]
 #            diagnosis of the gravity step; if it failed, the waiting contact job is cancelled (it could never start)
 #SBATCH --job-name=bano_eval
 #SBATCH --output=outputs/bano03/logs/eval-%A.out
@@ -33,14 +34,15 @@ case $1 in
       echo "no result of $2: only the state is reported"
     fi
     ;;
-  table)
+  table | final)
     ;;
   gravity)
     activate sofa
     if ! python scripts/bano_report.py gravity "$2"; then
+      [ -n "$3" ] || exit 0
       echo "gravity step failed: cancelling the waiting job $3"
       scancel --state=PENDING "$3"
-    elif squeue -h -j "$3" -o %r | grep -q DependencyNeverSatisfied; then
+    elif [ -n "$3" ] && squeue -h -j "$3" -o %r | grep -q DependencyNeverSatisfied; then
       echo "the gravity job itself failed: cancelling the waiting job $3"
       scancel --state=PENDING "$3"
     fi
@@ -53,4 +55,5 @@ case $1 in
 esac
 activate sofa
 python scripts/bano_report.py table || RC=1
+if [ "$1" = final ]; then python scripts/bano_report.py docs || RC=1; fi
 exit $RC

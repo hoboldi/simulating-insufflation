@@ -1,6 +1,7 @@
 """Report for the runs on the frozen masks (conda env `sofa`): result table, state of each run, diagnosis of failed runs.
 
     python scripts/bano_report.py table                 # -> <out_dir>/eval_final/report.md + report.json
+    python scripts/bano_report.py docs                  # result block in docs/phase-1-track-a.md and the local findings
     python scripts/bano_report.py gravity iw_gravity    # -> <out_dir>/eval_final/gravity_<name>.md; exit 1 if it failed
 
 The states are decided by rules fixed before the results were known (2026-12-23):
@@ -25,17 +26,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from insufflation.bano import load_config, out_dir  # noqa: E402
 from insufflation.contact_mesh import body_of, points_in_tets  # noqa: E402
 from insufflation.sim.sofa_scene import penetration_depth, tet_volumes  # noqa: E402
-from bano_gate import hold_inversions  # noqa: E402
+from bano_gate import gravity_verdict, hold_inversions  # noqa: E402
 
 REST_MM = 0.1
 SURF = ("skin", "inner_wall", "abdominal_viscera")
 MATERIAL = {1: "wall", 2: "diaphragm", 3: "abdominal viscera", 4: "thoracic viscera"}
 DEV = "[deviation from Bano: 12 mmHg also on the viscera]"
 RUNS = (("baseline_pre", '"Do nothing" (pre CT surfaces)'), ("nw_tied", "Bano, viscera bonded to the wall"),
-        ("nw_contact", "Bano with contact"), ("nw_contact_A", f"Variant A with contact {DEV}"))
+        ("sc_contact", "Bano with contact"), ("sc_contact_A", f"Variant A with contact {DEV}"))
+GRAVITY = "sc_gravity"  # gravity step of the contact runs: same contact settings in every step (2026-12-25)
 OLD_RUNS = (("iw_tied_rest", "Bano, viscera bonded to the wall"), ("iw_contact", "Bano with contact, without edge contacts"),
             ("iw_contact_edge", "Bano with contact"), ("iw_contact_edge_A", f"Variant A with contact {DEV}"))
-TESTS = (("test_nw_bano", "load of Bano"), ("test_nw_A", "load of variant A"))
+TESTS = (("test_sc_bano", "load of Bano"), ("test_sc_A", "load of variant A"))
 
 
 def in_queue(name):
@@ -164,7 +166,47 @@ def run_state(od, name):
         why.append("full pressure not reached")
     st["why"] = list(dict.fromkeys(why))
     st["state"] = "FAILED" if why else "passed"
+    if ck.get("reused_gravity_from"):
+        v, gw = verdict_of(od, ck["reused_gravity_from"])
+        if v != "passed":  # Adrian, 2026-12-25: such a run counts as failed, whatever its own result
+            st["own_why"] = st["why"]
+            st["state"] = "FAILED: gravity step"
+            st["why"] = [f"gravity step `{ck['reused_gravity_from']}` missed the 1 mm rule: {gw[0]}",
+                         "the run itself " + ("also failed: " + "; ".join(st["own_why"]) if why else "met all criteria")]
     return st
+
+
+def verdict_of(od, name):
+    import contextlib
+    import io
+
+    if in_queue(name):
+        return "not finished yet", []
+    if not (od / "sim" / name / "log.txt").is_file():
+        return "not run", []
+    if not (od / "sim" / name / "result.npz").is_file():
+        return "failed", ["no result (stopped by a check, crash or time limit)"]
+    with contextlib.redirect_stdout(io.StringIO()):
+        return gravity_verdict(load_config(None), name)
+
+
+def outcome(od, states):
+    """What happened, without case numbers (also used for the docs in git)."""
+    v, _ = verdict_of(od, GRAVITY)
+    txt = {"slight": "FAILED the 1 mm rule, but only slightly (at most 5 nodes, none deeper than 3 mm, no inverted tets); the "
+                     "contact runs were started and count as failed",
+           "failed": "FAILED; the contact runs were not started"}.get(v, v)
+    L = [f"- Gravity step of the contact runs (`{GRAVITY}`): {txt}."]
+    for name, label in RUNS[1:]:
+        st = next(s for _, s in states if s["name"] == name)
+        L.append(f"- {label} (`{name}`): {st['state']}.")
+    return L
+
+
+def masks_unchanged(od):
+    r = subprocess.run(["sha256sum", "-c", str(Path(__file__).resolve().parents[1] / "configs" / "bano03_final_masks.sha256")],
+                       cwd=od / "final_masks", capture_output=True, text=True)
+    return r.returncode == 0
 
 
 def _runs(d):
@@ -243,7 +285,7 @@ def cmd_table(cfg, od):
         if "inverted" not in st:
             tests.append(f"- {label} (`{name}`): {st['state']}" + (f" ({'; '.join(st['why'])})" if st["why"] else ""))
             continue
-        why = [w for w in st["why"] if not w.startswith("not at rest")]  # no rest needed in a short test
+        why = [w for w in st.get("own_why", st["why"]) if not w.startswith("not at rest")]  # no rest needed in a short test
         tests.append(f"- {label} (`{name}`): " + ("FAILED (" + "; ".join(why) + ")" if why else "passed")
                      + f". Inverted tets in {h.get('bad')} of {h.get('steps')} steps at full pressure, {st['pen_nodes_over_1mm']} viscera "
                        f"nodes more than 1 mm inside the wall, {st['how_far']}")
@@ -255,6 +297,8 @@ def cmd_table(cfg, od):
          *rows["new"],
          f"| Real post CT | 0 | 0 | 0 | {gas_mask:.2f} (masks) / {gas_hu:.2f} (CT density) | {gt_lift or '–'} | – | – | – |", "",
          "**Passed or failed** (final hold = every step at full pressure)", "", *verdict["new"], "",
+         "**Outcome**", "", *outcome(od, states),
+         f"- Frozen masks unchanged (checksums): {'yes' if masks_unchanged(od) else 'NO'}.", "",
          "**Short test on the new mesh, before the full runs**", "", *tests, "", *notes,
          "## Earlier runs on the old mesh (same rules, not directly comparable)", "", *head, *rows["old"], "", *verdict["old"], "",
          f"**Limitation, volume difference:** the viscera mask has {v_visc_pre:.2f} L in the pre CT and {v_visc_post:.2f} L in the post "
@@ -278,7 +322,7 @@ def cmd_table(cfg, od):
             L.append(f"  - for information, not a criterion: {st['wall_in_viscera']}")
         if st.get("pen_where") and st.get("contact"):
             L.append(f"  - nodes inside the wall: {st['pen_where']}")
-    if any(st["state"] == "FAILED" for _, st in states):
+    if any(st["state"].startswith("FAILED") for _, st in states):
         L += ["", "A FAILED run is not a valid result. Its numbers describe the last state and must not be compared as if it had passed."]
     for f in sorted(ed.glob("gravity_*.md")):
         L += ["", f.read_text().replace("# ", "## ", 1).strip()]
@@ -294,6 +338,7 @@ def cmd_gravity(cfg, od, name):
 
     d = od / "sim" / name
     bad = gate_sim(cfg, name, "gravity")
+    v = gravity_verdict(cfg, name)[0]
     runs = _runs(d)
     L = [f"# Gravity step `{name}`: " + ("FAILED" if bad else "passed"), ""]
     if (d / "result.npz").is_file():
@@ -321,22 +366,44 @@ def cmd_gravity(cfg, od, name):
         fi = first_inversion(d, "inverse_gravity")
         if fi:
             L.append(f"- inverse gravity: {fi}")
-        L += ["- last log lines:", "```", *last_log(d, 5), "```", "- The contact run was not started. Nothing else was started."]
+        L += ["- last log lines:", "```", *last_log(d, 5), "```"]
+        L.append("- Missed only slightly: every run that uses this step is labelled FAILED: gravity step." if v == "slight"
+                 else "- The contact runs were not started from this step.")
     (od / "eval_final").mkdir(exist_ok=True)
     (od / "eval_final" / f"gravity_{name}.md").write_text("\n".join(L) + "\n")
     print("\n".join(L))
-    return 1 if bad else 0
+    return 1 if v == "failed" else 0
+
+
+def cmd_docs(cfg, od):
+    """Written by the last job of the chain: states into the docs (in git, no case numbers), table into the local findings."""
+    root = Path(__file__).resolve().parents[1]
+    states = [(lb, run_state(od, n)) for n, lb in RUNS if n != "baseline_pre"]
+    rep = (od / "eval_final" / "report.md").read_text().splitlines()
+    tests = [f"- Short test, {lb} (`{n}`): " + next((ln.split("`): ")[1].split(" (")[0].split(". ")[0] for ln in rep if f"(`{n}`): " in ln), "?") + "."
+             for n, lb in TESTS]
+    stamp = f"{datetime.now():%Y-%m-%d %H:%M}"
+    for f, body in ((root / "docs" / "phase-1-track-a.md", [f"Written by the last job of the chain, {stamp}:", "", *outcome(od, states), *tests]),
+                    (root / "docs" / "local" / "phase-1-track-a-findings.md",
+                     [f"Written by the last job of the chain, {stamp}. Copy of the main table in report.md:", "",
+                      *[ln for ln in rep[: rep.index("**Outcome**")] if ln.startswith(("|", "- "))], "", *outcome(od, states), *[ln for ln in rep if "(`test_sc_" in ln]])):
+        s = f.read_text()
+        a, b = "<!-- result sc: start -->", "<!-- result sc: end -->"
+        assert s.count(a) == 1 and s.count(b) == 1, f"markers missing in {f}"
+        f.write_text(s[: s.index(a) + len(a)] + "\n" + "\n".join(body) + "\n" + s[s.index(b):])
+    print("docs updated")
+    return 0
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["table", "gravity"])
+    ap.add_argument("what", choices=["table", "gravity", "docs"])
     ap.add_argument("name", nargs="?", default="iw_gravity")
     ap.add_argument("--config", default=None)
     a = ap.parse_args()
     cfg = load_config(a.config)
     od = out_dir(cfg)
-    sys.exit(cmd_table(cfg, od) if a.what == "table" else cmd_gravity(cfg, od, a.name))
+    sys.exit({"table": lambda: cmd_table(cfg, od), "docs": lambda: cmd_docs(cfg, od), "gravity": lambda: cmd_gravity(cfg, od, a.name)}[a.what]())
 
 
 if __name__ == "__main__":

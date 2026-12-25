@@ -239,7 +239,7 @@ def run(mesh: dict, cfg_sim: dict, *, rest: np.ndarray, start: np.ndarray, gravi
             stop_m = float(cfg_sim.get("stop_motion_mm", 0.0))
             if step % (5 * record_every) == 0:
                 log(f"[{label}] motion over {n_win * dt:.1f} s: p50 {motion['p50']:.3f} p99 {motion['p99']:.3f} max {motion['max']:.3f} mm")
-            if stop_m > 0 and pressure_pa != 0.0 and t >= ramp_s + 2.0 and motion["p99"] < stop_m:
+            if stop_m > 0 and (pressure_pa != 0.0 or cfg_sim.get("stop_motion_gravity")) and t >= ramp_s + 2.0 and motion["p99"] < stop_m:
                 log(f"[{label}] at rest (p99 motion {motion['p99']:.3f} mm over {n_win * dt:.1f} s) at t={t:.2f}s, stopped early")
                 if times[-1] != t:
                     frames.append(x.astype(np.float32))
@@ -303,6 +303,7 @@ def checks(mesh, rest, start, x, v, cfg_sim, status) -> dict:
         from insufflation.contact_mesh import body_of, points_in_tets
         inside = points_in_tets(x, mesh["tets"][body_of(mesh["tet_label"]) == 0], x[an])
         pen = np.where(inside, np.abs(depth), 0.0)
+        out["viscera_nodes_inside_wall"] = int(inside.sum())  # at any depth, for information
         out["viscera_penetration_signed_test_max"] = float(np.maximum(depth, 0.0).max())
         out["viscera_penetration_mm"] = {"max": float(pen.max()), "p99": float(np.percentile(pen, 99)),
                                          "n_over_1mm": int((pen > 1.0).sum()), "n_over_2mm": int((pen > 2.0).sum())}
