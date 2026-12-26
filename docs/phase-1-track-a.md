@@ -608,8 +608,24 @@ main cause of the failures. One change at a time:
 
    **Result:**
 <!-- result sc: start -->
-Not finished yet. The last job of the chain replaces this block.
+Written by the last job of the chain, 2026-12-26 12:16:
+
+- Gravity step of the contact runs (`sc_gravity`): passed.
+- Bano, viscera bonded to the wall (`nw_tied`): passed.
+- Bano with contact (`sc_contact`): FAILED.
+- Variant A with contact [deviation from Bano: 12 mmHg also on the viscera] (`sc_contact_A`): FAILED.
+- Short test, load of Bano (`test_sc_bano`): passed.
+- Short test, load of variant A (`test_sc_A`): passed.
 <!-- result sc: end -->
+
+   **Why both full contact runs failed (2026-12-26, read from the saved states, no new run).** In both runs the same single viscera node (10201)
+   went through the wall during the pressure ramp and stayed there: Bano from t = 1.5 s, final depth 1.89 mm; variant A from t = 1.3 s,
+   final depth 1.14 mm (largest 2.1 mm). All other criteria were met (no inverted tets, at rest, gravity step passed).
+   About 14 mm away (mesh edges there are about 10 mm), wall node 3400 was already 2.21 mm inside the viscera at the end of the gravity step. It was
+   pulled to about 7 mm during the ramp, and node 10201 went through at about the time of this maximum. Probable link, not tested: the overlap at node 3400 comes first.
+   The short tests did not show it: they start at t = 1.4 s from the shape of an old run.
+   Wall nodes inside the viscera at the end: 1 node (3400) in both runs, 5.36 mm (Bano) and 4.78 mm (variant A).
+   **Case 03 ends here:** no further run and no further fix.
 
 22. **Debug viewer** (2026-12-25, `insufflation/debug_viewer.py`, new file; reads saved files only, starts no simulation, writes nothing).
 
