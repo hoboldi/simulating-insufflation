@@ -64,7 +64,7 @@ def main():
         prof[ph] = (x[:, 2], gas, ml, 1 - frac)
     print(json.dumps(res, indent=1, default=lambda v: round(float(v), 1)))
     print("pelvic limit (pre z):", lim)
-    e = np.arange(-1800, -1160, a.bin)
+    e = np.arange(a.bin * np.floor(min(p[0].min() for p in prof.values()) / a.bin), max(p[0].max() for p in prof.values()), a.bin)
     print("z range (pre frame, mm) | tissue pre, post, diff | bowel gas pre, post (mL)")
     rows = []
     for z0 in e:

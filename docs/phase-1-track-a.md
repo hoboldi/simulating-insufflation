@@ -647,6 +647,27 @@ Written by the last job of the chain, 2026-12-26 12:16:
    - Stand 2 has no own bonded run or variant A: both use the mesh of the first segmentation; only the real CT masks they are compared
      with are the corrected ones. The viewer shows this at the run.
 
+23. **Diagnosis of the viscera error in case 03** (2026-12-26, saved results only, no new run, no mask changed).
+   `scripts/bano_region_error.py` splits the viscera error by region (upper, middle, lower, sides), compares simulated with real sinking and
+   shows where the post viscera mask is smaller. Output: `outputs/bano03/diagnosis/`; half-page summary with the numbers:
+   `docs/local/case03-diagnosis.md` (both not in git).
+
+24. **Case 10, segmentation only** (started 2026-12-26). No mesh and no simulation before Adrian approves the masks.
+   - **Same parameters as case 03:** `configs/bano_case10.yaml`; `scripts/bano_same_params.py configs/bano_case10.yaml` checks that only the case
+     and the paths differ. Coordinates read from the scans (pelvic limit, x of the spine) are in `docs/local/bano_case10.local.yaml`.
+   - **Masks:** nnInteractive only; case 10 has no manual labels. The prompts of each CT are placed on that CT alone.
+     Per CT: first mask, corrected mask (points in the wall), independent mask with new boxes; majority of the three (`bano_innerwall.py`).
+     Kidneys and bladder are own objects and always kept; bowel loops are viscera; the pelvic limit is set on the pre CT and mapped into the post CT.
+   - **Differences to case 03 that the scan forces:** the pig lies rolled around its long axis. The registration looked for the spine at the
+     body midline; `eval.reg_mid_x_mm` now gives the x of the spine (same window width, case 03 unchanged). The back box of `bano_innerwall.py`
+     holds coordinates of case 03; case 10 has no box unless `regions.back_box` is set.
+   - **New check:** `scripts/bano_mask_check.py --config <cfg> --pre <labels> --post <post_eval>` gives wall thickness (smallest, percentiles, thin
+     spots with CT index), viscera volume pre and post with and without gas, kidneys, and the overlays. Tested on the frozen masks of case 03.
+   - **Resume:** GPU server `sbatch --output=outputs/bano10/logs/nnint-%A.out --error=outputs/bano10/logs/nnint-%A.err slurm/bano_nnint.sbatch serve
+     --config configs/bano_case10.yaml`, requests with `bano_regions.py request --config configs/bano_case10.yaml --phase .. --region ..`. Then
+     `bano_innerwall.py` (pre), `bano_regions.py build`, `bano_eval.py register`, `bano_innerwall.py` (post), `bano_regions.py build_post`, `bano_volume_check.py`,
+     `bano_mask_check.py`. State and numbers: `docs/local/phase-1-track-a-findings.md`.
+
 **How to resume (state 2026-12-25, 02:35):** work on case 03 ends with this chain: no further fix and no further run for case 03.
 1. `squeue --me`. If the final job is gone, everything is finished: the result block above and `outputs/bano03/eval_final/report.md` are written
    by the jobs (not committed). The fixed text of the report comes from `notes.md`. Write again: `python scripts/bano_report.py table`,

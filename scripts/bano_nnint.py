@@ -108,6 +108,7 @@ class Runner:
                     self.session.add_bbox_interaction(b, include_interaction=p["positive"])
                 else:
                     raise ValueError(p["type"])
+                print(f"  {phase}/{region} {obj['name']} {p['type']} {time.time() - t0:.0f}s", flush=True)
                 hist.append({"object": obj["name"], "type": p["type"], "positive": p["positive"],
                              "voxels": int((self.target > 0).sum()), "s": round(time.time() - t0, 1)})
             union |= self.target > 0
@@ -160,8 +161,11 @@ def main():
             time.sleep(2)
             continue
         req = reqs[0]
-        r = json.loads(req.read_text())
-        req.rename(req.with_suffix(".running"))
+        try:  # two servers may share one queue: whoever renames the file first gets the request
+            r = json.loads(req.read_text())
+            req.rename(req.with_suffix(".running"))
+        except FileNotFoundError:
+            continue
         try:
             info = runner.segment(r["phase"], r["region"], pdir / f"{r['phase']}_{r['region']}.json")
             save_json(req.with_suffix(".done"), {"ok": True, "voxels": info["voxels"], "history": info["history"]})

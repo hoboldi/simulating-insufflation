@@ -23,7 +23,7 @@ from scipy import ndimage as ndi
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from insufflation.bano import load_config, load_work, out_dir, save_json  # noqa: E402
 
-# x0 x1 y0 y1 z0 z1 (LPS mm), read on the raw CTs
+# x0 x1 y0 y1 z0 z1 (LPS mm), read on the raw CTs of case 03; other cases: regions.back_box.<phase> in docs/local, or no box
 BACK_BOX = {"pre": (-75, 75, -215, -120, -1812, -1545), "post": (-90, 75, -215, -120, -1812, -1545)}
 
 
@@ -56,16 +56,19 @@ def main():
         keep |= m & (np.bincount(lab.ravel())[lab] * ml >= 1.0)
     new = (f[0].astype(np.int8) + f[1] + f[2]) >= 2
     c = [org[i] + np.arange(old.shape[i]) * sp[i] for i in range(3)]
-    b = np.array(BACK_BOX[a.phase], float).reshape(3, 2)
-    s = [(c[i] >= b[i, 0]) & (c[i] <= b[i, 1]) for i in range(3)]
-    box = s[0][:, None, None] & s[1][None, :, None] & s[2][None, None, :]
+    bb = cfg["regions"].get("back_box", {}).get(a.phase) or (BACK_BOX[a.phase] if cfg["case"].endswith("trial_03") else None)
+    box = np.zeros(old.shape, bool)
+    if bb:
+        b = np.array(bb, float).reshape(3, 2)
+        s = [(c[i] >= b[i, 0]) & (c[i] <= b[i, 1]) for i in range(3)]
+        box = s[0][:, None, None] & s[1][None, :, None] & s[2][None, None, :]
     new = np.where(box, f[1], new) | keep | (old & (w["ct"] < -300) & (f[1] | f[2]))
     lab, _ = ndi.label(new)
     n = np.bincount(lab.ravel())
     n[0] = 0
     new = lab == n.argmax()
     np.savez_compressed(out_dir(cfg) / "seg" / f"{a.phase}_abdominal_viscera_innerwall.npz", work=new)
-    log = {"args": vars(a), "back_box": BACK_BOX[a.phase], "old_ml": float(old.sum() * ml),
+    log = {"args": vars(a), "back_box": bb, "old_ml": float(old.sum() * ml),
            "new_ml": float(new.sum() * ml), "removed_ml": float((f[0] & ~new).sum() * ml),
            "added_ml": float((new & ~f[0]).sum() * ml)}
     save_json(out_dir(cfg) / "seg" / f"{a.phase}_abdominal_viscera_innerwall.json", log)

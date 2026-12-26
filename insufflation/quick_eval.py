@@ -46,7 +46,7 @@ def dense_points(verts, faces, spacing_mm: float = 1.0) -> np.ndarray:
 
 
 def bone_points(ct: np.ndarray, body: np.ndarray, grid: Grid, bone_hu: float, spine_halfwidth_mm: float,
-                pelvis_zrange=None, pelvis_halfwidth_mm: float = 90.0) -> np.ndarray:
+                pelvis_zrange=None, pelvis_halfwidth_mm: float = 90.0, mid_x: float | None = None) -> np.ndarray:
     """Spine (bone within spine_halfwidth of the body midline, posterior half) + pelvis (bone in pelvis_zrange,
     posterior half, within pelvis_halfwidth of the midline). Own selection rule (assumption)."""
     bone = (ct > bone_hu) & body
@@ -54,7 +54,8 @@ def bone_points(ct: np.ndarray, body: np.ndarray, grid: Grid, bone_hu: float, sp
     p = grid.to_lps(idx)
     bi = np.argwhere(body)
     bp = grid.to_lps(bi[:: max(1, len(bi) // 200000)])
-    mid_x = np.median(bp[:, 0])
+    if mid_x is None:  # given for a pig that lies rotated: x of the spine instead of the body midline
+        mid_x = np.median(bp[:, 0])
     yc = np.median(bp[:, 1])  # posterior half: y > median body y
     post = p[:, 1] > yc
     spine = post & (np.abs(p[:, 0] - mid_x) < spine_halfwidth_mm)

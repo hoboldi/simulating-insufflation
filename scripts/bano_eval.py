@@ -81,8 +81,8 @@ def cmd_register(cfg, a):
     ka = np.nonzero((lab == ABDO).any((0, 1)))[0].min()
     zmin = pre["grid"].to_lps([0, 0, ka])[2]
     zr = (zmin - 80.0, zmin + 40.0)  # pelvis z-range (assumption; same LPS range in post, frames nearly coincide)
-    pp = Q.bone_points(pre["ct"], pre["body"], pre["grid"], ec["reg_bone_hu"], ec["reg_spine_halfwidth_mm"], zr)
-    qp = Q.bone_points(post["ct"], post["body"], post["grid"], ec["reg_bone_hu"], ec["reg_spine_halfwidth_mm"], zr)
+    pp = Q.bone_points(pre["ct"], pre["body"], pre["grid"], ec["reg_bone_hu"], ec["reg_spine_halfwidth_mm"], zr, mid_x=ec.get("reg_mid_x_mm"))
+    qp = Q.bone_points(post["ct"], post["body"], post["grid"], ec["reg_bone_hu"], ec["reg_spine_halfwidth_mm"], zr, mid_x=ec.get("reg_mid_x_mm"))
     init = np.eye(4)
     t, st = Q.icp(qp, pp, trim=ec["reg_trim"])
     gpost = post["grid"]
