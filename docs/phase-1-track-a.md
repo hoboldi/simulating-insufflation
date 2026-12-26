@@ -663,6 +663,12 @@ Written by the last job of the chain, 2026-12-26 12:16:
      holds coordinates of case 03; case 10 has no box unless `regions.back_box` is set.
    - **New check:** `scripts/bano_mask_check.py --config <cfg> --pre <labels> --post <post_eval>` gives wall thickness (smallest, percentiles, thin
      spots with CT index), viscera volume pre and post with and without gas, kidneys, and the overlays. Tested on the frozen masks of case 03.
+   - **State 2026-12-26, 15:20: masks finished, waiting for Adrian's approval.** Not frozen, no mesh, no simulation. Overlays: `outputs/bano10/check/`.
+     Rebuild from the nnInteractive masks: `bash outputs/bano10/logs/build_all.sh`.
+   - **Learned:** (1) the wall thickness check found a large area where the pre wall was counted as viscera; two of the three masks had the same error,
+     so the majority alone does not catch it. (2) Many points in one object can make nnInteractive grow over the body or switch to one organ: check
+     the voxel count after each point (`*.done` file). (3) Rectum and gas-filled loop are extra own objects (`--keep`).
+   - **Open decision:** this pre CT already contains free air in the abdomen. The unchanged pipeline counts it as viscera, because it adds gas that touches the block.
    - **Resume:** GPU server `sbatch --output=outputs/bano10/logs/nnint-%A.out --error=outputs/bano10/logs/nnint-%A.err slurm/bano_nnint.sbatch serve
      --config configs/bano_case10.yaml`, requests with `bano_regions.py request --config configs/bano_case10.yaml --phase .. --region ..`. Then
      `bano_innerwall.py` (pre), `bano_regions.py build`, `bano_eval.py register`, `bano_innerwall.py` (post), `bano_regions.py build_post`, `bano_volume_check.py`,
