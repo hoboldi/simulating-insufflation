@@ -1,4 +1,4 @@
-"""Debug viewer for case 03 (track A): segmentation, mesh, simulation, problems and evaluation of every saved run.
+"""Debug viewer for case 03 and case 10 (track A): segmentation, mesh, simulation, problems and evaluation of every saved run.
 
     .venv/bin/python -m insufflation.debug_viewer [--port 8083]
 Then open the port in VS Code (Ports tab) or tunnel <node>:8083.
@@ -56,9 +56,15 @@ STANDS = {
     3: {"title": "Stand 3 (wall corrected, final masks)", "labels": "final_masks/pre_labels.npz", "post": "final_masks/post_eval.npz",
         "gt": "eval_final/gt_surfaces.npz", "pre": "eval_final/pre_surfaces.npz", "reg": "final_masks/registration.json",
         "results": "eval_final"},
+    4: {"title": "Case 10 (final masks)", "labels": "final_masks/pre_labels.npz", "post": "final_masks/post_eval.npz",
+        "gt": "eval_final/gt_surfaces.npz", "pre": "eval_final/pre_surfaces.npz", "reg": "final_masks/registration.json",
+        "results": "eval_final", "config": "configs/bano_case10.yaml"},
 }
+CASE10 = 4  # another animal with its own output folder; its runs have the same folder names as the last ones of case 03
 TESTS = "Stand 3: gravity steps and short tests"
-GROUPS = {STANDS[1]["title"]: 1, STANDS[2]["title"]: 2, STANDS[3]["title"]: 3, TESTS: 3}
+TESTS10 = "Case 10: gravity step"
+NO_EVAL = (TESTS, TESTS10)  # groups without a comparison with the real CT
+GROUPS = {STANDS[1]["title"]: 1, STANDS[2]["title"]: 2, STANDS[3]["title"]: 3, TESTS: 3, STANDS[4]["title"]: 4, TESTS10: 4}
 
 
 @dataclass
@@ -94,8 +100,8 @@ ENTRIES = [
     Entry(3, "iw_contact_edge_A", "Variant A with contact, after the fix",
           "Like Bano after the fix, but the 12 mmHg also press on the viscera (deviation from Bano)."),
     Entry(3, "nw_tied", "Bonded (repaired mesh)", "Bonded run again on the mesh without weak spots."),
-    Entry(3, "sc_contact", "Bano with contact, tonight", "Repaired mesh, and the same contact settings in every step, also in gravity."),
-    Entry(3, "sc_contact_A", "Variant A with contact, tonight", "Like Bano tonight, but the 12 mmHg also press on the viscera (deviation from Bano)."),
+    Entry(3, "sc_contact", "Bano with contact, final run", "Repaired mesh, and the same contact settings in every step, also in gravity."),
+    Entry(3, "sc_contact_A", "Variant A with contact, final run", "Like the final Bano run, but the 12 mmHg also press on the viscera (deviation from Bano)."),
     Entry(3, "iw_gravity", "Gravity, old mesh", "Gravity step before the contact runs of 24 December.", group=TESTS),
     Entry(3, "test_edge_old", "Short test without edge contacts", "Restart at 1.4 s with the old settings; the points slip through again.", group=TESTS),
     Entry(3, "test_edge_new", "Short test with edge contacts", "The same restart with edge contacts.", group=TESTS),
@@ -104,9 +110,14 @@ ENTRIES = [
     Entry(3, "gt_new0", "Gravity test 1, new settings", "Same place with the new contact settings.", group=TESTS),
     Entry(3, "gt_old1", "Gravity test 2, old settings", "Control for point 10341.", group=TESTS),
     Entry(3, "gt_new1", "Gravity test 2, new settings", "Same place with the new contact settings.", group=TESTS),
-    Entry(3, "sc_gravity", "Gravity, tonight", "Gravity on the repaired mesh with the same contact settings as the insufflation.", group=TESTS),
-    Entry(3, "test_sc_bano", "Short test tonight, Bano", "Restart at 1.4 s, runs past the time where tets flipped before.", group=TESTS),
-    Entry(3, "test_sc_A", "Short test tonight, variant A", "The same with pressure on the viscera.", group=TESTS),
+    Entry(3, "sc_gravity", "Gravity, final settings", "Gravity on the repaired mesh with the same contact settings as the insufflation.", group=TESTS),
+    Entry(3, "test_sc_bano", "Short test, final settings, Bano", "Restart at 1.4 s, runs past the time where tets flipped before.", group=TESTS),
+    Entry(3, "test_sc_A", "Short test, final settings, variant A", "The same with pressure on the viscera.", group=TESTS),
+    Entry(4, "baseline_pre", "Do nothing", NOTHING),
+    Entry(4, "nw_tied", "Bonded", "Bano's model with the same settings as in case 03: viscera bonded to the wall, no contact."),
+    Entry(4, "sc_contact", "Bano with contact", "Same settings as the last run of case 03, same contact settings in every step."),
+    Entry(4, "sc_contact_A", "Variant A with contact", "Like Bano with contact, but the 12 mmHg also press on the viscera (deviation from Bano)."),
+    Entry(4, "sc_gravity", "Gravity", "Gravity step before the two contact runs of case 10.", group=TESTS10),
 ]
 AUTO = re.compile(r"^(sc_|test_sc|gt_)")  # new run folders with these names are added by themselves
 
@@ -172,38 +183,45 @@ def error_colors(e):
     return c
 
 
-def queued_runs(max_age=20.0, _c={"t": 0.0, "names": set()}):  # noqa: B006  (small cache on purpose)
-    """Names of the runs whose own job is waiting or running. bano_report.in_queue also finds runs that are only named as
+def queued_runs(case="bano03", max_age=20.0, _c={"t": 0.0, "names": set()}):  # noqa: B006  (small cache on purpose)
+    """Names of the runs of this case (= name of its output folder) whose own job is waiting or running. bano_report.in_queue also finds runs that are only named as
     an input of another job (--reuse-gravity, --replay-from), so it is not used here."""
     if time.time() - _c["t"] > max_age:
         names = set()
         with contextlib.suppress(OSError, subprocess.SubprocessError):  # no Slurm on this machine
-            q = subprocess.run(["squeue", "--me", "-h", "-t", "PENDING,RUNNING", "-n", "bano_step", "-o", "%i"], capture_output=True, text=True, timeout=20)
+            q = subprocess.run(["squeue", "--me", "-h", "-t", "PENDING,RUNNING", "-o", "%i"], capture_output=True, text=True, timeout=20)
             for j in q.stdout.split():
                 t = subprocess.run(["scontrol", "show", "job", "-dd", j], capture_output=True, text=True, timeout=20).stdout
                 m = re.search(r"bano_step\.sbatch (?:gravity|full|gravtest) (\S+)", t)
-                if m:
-                    names.add(m.group(1))
+                q = re.search(r"StdOut=\S*/(bano\d+)/logs/", t)
+                if m and q:
+                    names.add((q.group(1), m.group(1)))
         _c.update(t=time.time(), names=names)
-    return _c["names"]
+    return {n for c, n in _c["names"] if c == case}
 
 
 # ---------------------------------------------------------------- data
 
 
-class Store:
-    """Reads the files of case 03 when they are needed. Small caches, nothing is written."""
+RULES = threading.Lock()  # the report module holds the queue check of one case at a time
 
-    def __init__(self, cfg):
-        self.cfg, self.od = cfg, out_dir(cfg)
+
+class Store:
+    """Reads the files of one case when they are needed. Small caches, nothing is written."""
+
+    def __init__(self, cfg, stands=(1, 2, 3)):
+        self.cfg, self.od, self.stands = cfg, out_dir(cfg), stands
         self.lock = threading.RLock()
         self._mesh, self._runs, self._problems, self._stand, self._gt, self._state, self._ct = {}, {}, {}, {}, {}, {}, {}
 
     # ---- entries
     def entries(self):
-        known = {e.run for e in ENTRIES}
+        own = [e for e in ENTRIES if e.stand in self.stands]
+        known = {e.run for e in own}
+        if not (self.od / "sim").is_dir():
+            return own
         extra = [d.name for d in sorted((self.od / "sim").iterdir()) if d.is_dir() and AUTO.match(d.name) and d.name not in known]
-        return ENTRIES + [Entry(3, n, n, "New run, found automatically in the folder sim/.", group=TESTS) for n in extra]
+        return own + [Entry(self.stands[-1], n, n, "New run, found automatically in the folder sim/.", group=TESTS if 3 in self.stands else TESTS10) for n in extra]
 
     def signature(self, run):
         """Changes when a file of the run or its evaluation changes."""
@@ -365,7 +383,8 @@ class Store:
             if name in self._state and self._state[name][0] == sig and not self._state[name][1].startswith(("running", "waiting")):
                 return self._state[name][1:]
         try:
-            st, why = self._state_of(name)
+            with RULES:
+                st, why = self._state_of(name)
         except Exception as e:  # noqa: BLE001  a half-written file must not stop the viewer
             st, why = "unknown", [f"could not be read: {e!r}"]
         with self.lock:
@@ -376,12 +395,13 @@ class Store:
         import bano_report as BR
         from bano_gate import gravity_verdict
 
-        BR.in_queue = lambda n: n in queued_runs()  # only inside this process
+        queued = queued_runs(self.od.name)
+        BR.in_queue = lambda n: n in queued  # only inside this process
         d = self.od / "sim" / name
         ck = json.loads((d / "checks.json").read_text()) if (d / "checks.json").is_file() else {}
-        if name in queued_runs():
+        if name in queued:
             log = BR.last_log(d, 1)
-            return ("running", [log[-1].split(" max_disp")[0]]) if (d / "log.txt").is_file() else ("waiting in the queue", [])
+            return ("running", [log[-1].split(" max_disp")[0]] if log else ["first step not finished yet"]) if (d / "log.txt").is_file() else ("waiting in the queue", [])
         if not d.is_dir():
             return "not run", ["no files"]
         gate = None
@@ -519,7 +539,7 @@ class Store:
             n = 0 if r is None else len(r["x"] or []) - 1
             steps = bool(r and r["diag"])
             rows.append((e, st, n, steps, res))
-            who = f"Stand {e.stand}, {e.label} (`{e.run}`)"
+            who = f"{e.group}, {e.label} (`{e.run}`)"
             if e.run != "baseline_pre":
                 if n < 1:
                     missing.append(f"{who}: no node positions ({st})")
@@ -527,7 +547,7 @@ class Store:
                     missing.append(f"{who}: no time data, only " + ("start and last state" if n == 2 else "the final state"))
                 if n >= 1 and not steps:
                     missing.append(f"{who}: inverted tets not saved per step, counted at the saved states only")
-            if not res and e.group != TESTS:
+            if not res and e.group not in NO_EVAL:
                 missing.append(f"{who}: no evaluation against the real CT ({st})")
         return rows, missing
 
@@ -542,14 +562,14 @@ def icon(st):
     return f'<span style="color:{c}">●</span>'
 
 
-def table(store, stands):
+def table(stores, stands):
     L = ["| Run | Skin | Inner wall | Viscera | Gas (L) | Result |", "|---|---|---|---|---|---|"]
     for s in stands:
         if len(stands) > 1:
             L.append(f"| **{STANDS[s]['title']}** | | | | | |")
-        gas = None
+        gas, store = None, stores[s]
         for e in store.entries():
-            if e.stand != s or e.group == TESTS:
+            if e.stand != s or e.group in NO_EVAL:
                 continue
             res, (st, _) = store.result(e), store.state(e.run)
             gas = res["gt_gas_ml"] / 1000 if res else gas
@@ -560,6 +580,7 @@ def table(store, stands):
     return "\n".join(L)
 
 
+WARN10 = "> ⚠️ **Different animals:** case 03 and case 10 are two pigs. The numbers belong side by side, but they do not measure the same thing."
 WARN = ("> ⚠️ **Different Stände:** these runs were compared with different masks of the real CT. A smaller number can come from the "
         "other mask, not from a better simulation.")
 
@@ -573,26 +594,27 @@ def main():
     ap.add_argument("--port", type=int, default=8083)
     ap.add_argument("--list", action="store_true", help="print which data exists and what is missing, then stop")
     a = ap.parse_args()
-    store = Store(load_config(a.config))
+    first = Store(load_config(a.config))
+    stores = {1: first, 2: first, 3: first, CASE10: Store(load_config(REPO_ROOT / STANDS[CASE10]["config"]), (CASE10,))}
     if a.list:
-        rows, missing = store.inventory()
+        rows, missing = [q + w for q, w in zip(first.inventory(), stores[CASE10].inventory())]
         for e, st, n, steps, res in rows:
-            print(f"{e.group[:7]} | {e.run:20s} | {st:22s} | states {max(n, 0):3d} | per step {'yes' if steps else 'no ':3s} | evaluation {'yes' if res else 'no'}")
+            print(f"{e.group[:21]:21s} | {e.run:20s} | {st:22s} | states {max(n, 0):3d} | per step {'yes' if steps else 'no ':3s} | evaluation {'yes' if res else 'no'}")
         print("\nMissing:\n" + "\n".join(f"- {m}" for m in missing))
         return
     if a.port in (8080, 8081, 8082):
         raise SystemExit("ports 8080 to 8082 belong to the other viewers")
-    Viewer(store, a.port)
+    Viewer(stores, a.port)
     while True:
         time.sleep(3600)
 
 
 class Viewer:
-    def __init__(self, store, port):
+    def __init__(self, stores, port):
         import viser
 
-        self.s, self.lock = store, threading.RLock()
-        self.srv = viser.ViserServer(port=port, label="Case 03 debug viewer")
+        self.stores, self.lock = stores, threading.RLock()
+        self.srv = viser.ViserServer(port=port, label="Debug viewer, case 03 and case 10")
         self.srv.scene.set_up_direction("-y")  # LPS, the pig lies on its back: front of the body is up
         self.srv.gui.configure_theme(control_width="large", show_logo=False, show_share_button=False)
         self.srv.gui.main_panel.dock_right()
@@ -600,17 +622,36 @@ class Viewer:
         self.srv.scene.configure_environment_map(None)  # the default light makes the error colours pale
         self.tab, self.h3d, self.buttons = TABS[0], {}, []
         self.busy, self.sel, self.job = False, None, 0
-        pts = np.load(store.od / STANDS[3]["pre"])["skin_v"]
-        self.center = (pts.min(0) + pts.max(0)) / 2 * MM
+        self.centers = {}
         self.build()
         self.srv.on_client_connect(lambda c: self.camera(c))
         self.select_group()
         threading.Thread(target=self.watch, daemon=True).start()
 
+    @property
+    def s(self):
+        """Files of the case that is selected."""
+        return self.stores[GROUPS[self.group.value]]
+
+    @property
+    def center(self):
+        """Middle of the body before insufflation, per case."""
+        if self.s.od not in self.centers:
+            m = self.s.masks(GROUPS[self.group.value])[0] > 0
+            g = self.s.ct("pre")[1]
+            k = [np.nonzero(m.any(tuple(i for i in range(3) if i != a)))[0] for a in range(3)]
+            lo, hi = g.to_lps(np.array([q[0] for q in k], float)), g.to_lps(np.array([q[-1] for q in k], float))
+            self.centers[self.s.od] = (lo + hi) / 2 * MM
+        return self.centers[self.s.od]
+
+    def everything(self):
+        """Entries of all cases."""
+        return [e for s in dict.fromkeys(self.stores.values()) for e in s.entries()]
+
     # ---- panel
     def build(self):
         g = self.srv.gui
-        self.group = g.add_dropdown("Stand", list(GROUPS), initial_value=STANDS[3]["title"])
+        self.group = g.add_dropdown("Case and Stand", list(GROUPS), initial_value=STANDS[3]["title"])
         self.rundd = g.add_dropdown("Run", ["-"])
         self.info = g.add_markdown("")
         self.tabs = g.add_button_group("View", TABS)
@@ -665,7 +706,7 @@ class Viewer:
             self.ev_md = g.add_markdown("")
             self.cmp = g.add_dropdown("Compare with", ["-"])
             self.cmp_md = g.add_markdown("")
-            self.all = g.add_checkbox("Table: show all Stände", False)
+            self.all = g.add_checkbox("Table: show all Stände and case 10", False)
             self.tab_md = g.add_markdown("")
         self.group.on_update(lambda _: self.select_group())
         self.rundd.on_update(lambda _: self.select_run())
@@ -684,17 +725,23 @@ class Viewer:
 
     # ---- selection
     def current(self):
-        q = [e for e in self.s.entries() if e.group == self.group.value]
+        g = self.group.value  # read once: it can change while this runs
+        q = [e for e in self.stores[GROUPS[g]].entries() if e.group == g]
         return next((e for e in q if e.label == self.rundd.value), q[0])
 
     def select_group(self):
         with self.lock:
-            opts = [e.label for e in self.s.entries() if e.group == self.group.value]
+            g = self.group.value
+            opts = [e.label for e in self.stores[GROUPS[g]].entries() if e.group == g]
             old = self.rundd.value
             self.busy = True
             self.rundd.options = opts
             self.rundd.value = old if old in opts else opts[0]
             self.busy = False
+        if getattr(self, "shown_od", self.s.od) != self.s.od:  # the other animal lies elsewhere in the scanner
+            for c in self.srv.get_clients().values():
+                self.camera(c)
+        self.shown_od = self.s.od
         self.select_run()
 
     def select_run(self):
@@ -703,7 +750,7 @@ class Viewer:
         with self.lock:
             self.job += 1
             e = self.current()
-            r = self.s.run(e.run)
+            r = self.stores[e.stand].run(e.run)
             n = len(r["x"]) - 1 if r and r["x"] else 0
             self.busy, self.sel = True, None
             for sl in (self.t_sim, self.t_pr):
@@ -711,7 +758,7 @@ class Viewer:
                 sl.max = max(n, 1)
                 sl.disabled = n < 1
                 sl.value = n
-            names = ["-"] + [self.full(q) for q in self.s.entries() if q.group != TESTS and self.full(q) != self.full(e)]
+            names = ["-"] + [self.full(q) for q in self.everything() if q.group not in NO_EVAL and self.full(q) != self.full(e)]
             old = self.cmp.value
             self.cmp.options = names
             self.cmp.value = old if old in names else "-"
@@ -723,19 +770,19 @@ class Viewer:
 
     @staticmethod
     def full(e):
-        return f"S{e.stand}: {e.label}"
+        return f"Case 10: {e.label}" if e.stand == CASE10 else f"S{e.stand}: {e.label}"
 
     def slow(self, job, e):
         """State, tables and problem search of a newly selected run (seconds), without blocking the panel."""
         try:
-            st, why = self.s.state(e.run)
+            st, why = self.stores[e.stand].state(e.run)
             if job != self.job:
                 return
             self.header(st, why)
             self.tables()
             self.compare()
             self.p_md.content = "Searching the problem spots in all saved states …"
-            self.s.problems(e.run)
+            self.stores[e.stand].problems(e.run)
             if job != self.job:
                 return
             with self.lock:
@@ -747,11 +794,11 @@ class Viewer:
 
     def header(self, st, why):
         e = self.current()
-        res = self.s.result(e)
+        res = self.stores[e.stand].result(e)
         L = [f"### {e.label}", f"{icon(st)} **{st}**" + (f": {'; '.join(why)}" if why else ""), "", e.what]
         if e.note:
             L += ["", f"*{e.note}*"]
-        r = self.s.run(e.run)
+        r = self.stores[e.stand].run(e.run)
         if r and r["note"]:
             L += ["", r["note"]]
         L += ["", "**Mean distance to the real CT (mm):** " + (", ".join(f"{s} {mean_sd(res, s)}" for s in EVAL_SURF) if res else "not evaluated")]
@@ -833,12 +880,12 @@ class Viewer:
 
     def draw_seg(self, e):
         axis = {"axial": 2, "corona": 1, "sagitt": 0}[self.ax.value[:6].strip()]
-        lab = self.s.masks(e.stand)[0]
-        g = self.s.ct("pre")[1]
+        lab = self.stores[e.stand].masks(e.stand)[0]
+        g = self.stores[e.stand].ct("pre")[1]
         k = np.nonzero((lab > 0).any(tuple(i for i in range(3) if i != axis)))[0]
         p = g.to_lps(np.array(g.shape) / 2.0)
         p[axis] = g.to_lps(np.full(3, k[0] + (k[-1] - k[0]) * self.pos.value / 100))[axis]
-        ims = self.s.slices(e.stand, axis, p, self.alpha.value)
+        ims = self.stores[e.stand].slices(e.stand, axis, p, self.alpha.value)
         w = max(s[0] for _, s in ims)
         for (img, size), sx, nm in zip(ims, (-1, 1), ("before (pre CT)", "after (real post CT)")):
             c = self.center + np.array([sx * (w / 2 + 10) * MM, 0, 0])
@@ -848,11 +895,11 @@ class Viewer:
             self.label3d(n + "_label", nm, c / MM + np.array([-size[0] / 2, -size[1] / 2 - 12, 0]))
 
     def draw_mesh(self, e):
-        r = self.s.run(e.run)
+        r = self.stores[e.stand].run(e.run)
         if r is None or not r["mesh"]:
             self.weak_md.content = "This entry has no mesh (nothing was simulated)." if r is None else "No mesh known for this run yet."
             return
-        m = self.s.mesh(r["mesh"])
+        m = self.stores[e.stand].mesh(r["mesh"])
         x, t, lab = m["points"], m["tets"], m["tet_label"]
         c = x[t].mean(1)
         ax = {"left / right": 0, "front / back": 1, "tail / head": 2}[self.cut_ax.value]
@@ -863,7 +910,7 @@ class Viewer:
         for k, n in BODIES.items():
             if self.body[k].value:
                 self.mesh3d(f"/mesh_{k}", x, boundary_faces(t[keep & (lab == k)]), REGION_COLORS[k], wire=self.wire.value)
-        pts, txt = self.s.weak_spots(r["mesh"])
+        pts, txt = self.stores[e.stand].weak_spots(r["mesh"])
         self.weak_md.content = f"Mesh `{r['mesh']}`: {len(x)} points, {len(t)} tets.\n\n{txt}"
         if self.weak.value and len(pts):
             d = (hi - pts[:, ax]) if ax == 0 else (pts[:, ax] - lo)
@@ -875,13 +922,13 @@ class Viewer:
         return i, r["x"][i]
 
     def draw_sim(self, e):
-        r = self.s.run(e.run)
+        r = self.stores[e.stand].run(e.run)
         if r is None or not r["mesh"]:
             self.t_md.content = "**No time data:** nothing was simulated, only the CT shape before insufflation is shown." if r is None else r["note"]
             if r is None:
                 for n in EVAL_SURF:
                     if self.show[n].value:
-                        self.mesh3d(f"/sim_{n}", *self.s.final_surface(e, n), SURF_COLOR[n], self.op[n].value if n in self.op else None)
+                        self.mesh3d(f"/sim_{n}", *self.stores[e.stand].final_surface(e, n), SURF_COLOR[n], self.op[n].value if n in self.op else None)
             return
         i, x = self.state_x(r, self.t_sim)
         d = r["diag"]
@@ -890,21 +937,21 @@ class Viewer:
             q = min(d, key=lambda q: abs(q["t"] - r["times"][i]))
             load = f", pressure {r['ck']['pressure_mmhg'] * (q['load'] if r['times'][i] > 0 else 0):.1f} mmHg"
         self.t_md.content = f"State {i} of {len(r['x']) - 1}: **{r['labels'][i]}**{load}" + (f"\n\n{r['note']}" if r["note"] else "")
-        m = self.s.mesh(r["mesh"])
+        m = self.stores[e.stand].mesh(r["mesh"])
         for n in SURF_COLOR:
             if self.show[n].value:
                 self.mesh3d(f"/sim_{n}", x, m[f"surf_{SURF_KEY[n]}"], SURF_COLOR[n], self.op[n].value if n in self.op else None)
 
     def draw_problems(self, e):
-        r = self.s.run(e.run)
+        r = self.stores[e.stand].run(e.run)
         if r is None or not r["mesh"]:
             self.p_md.content = "Nothing was simulated, so there are no problem spots." if r is None else r["note"]
             return
         i, x = self.state_x(r, self.t_pr)
-        m = self.s.mesh(r["mesh"])
+        m = self.stores[e.stand].mesh(r["mesh"])
         for n, o in (("skin", 0.15), ("inner wall", 0.2), ("abdominal viscera", 0.3)):
             self.mesh3d(f"/pr_{n}", x, m[f"surf_{SURF_KEY[n]}"], SURF_COLOR[n], o)
-        p = self.s._problems.get((e.run, r["sig"]))
+        p = self.stores[e.stand]._problems.get((e.run, r["sig"]))
         if p is None:
             return
         inv, pen, dep = p["inv"][i], p["pen"][i], p["depth"][i]
@@ -927,7 +974,7 @@ class Viewer:
         for n in EVAL_SURF:
             if not self.ev[n].value:
                 continue
-            q = self.s.errors(e, n)
+            q = self.stores[e.stand].errors(e, n)
             if q is None:
                 self.ev_md.content = "No final state saved yet."
                 return
@@ -942,7 +989,7 @@ class Viewer:
             self.put(name, lambda: self.srv.scene.add_mesh_trimesh(name, tm, cast_shadow=False, receive_shadow=False))
             L.append(f"- {n}: mean {np.nanmean(err):.1f} mm, 95 % below {np.nanpercentile(err, 95):.0f} mm, largest {np.nanmax(err):.0f} mm")
             if self.real.value:
-                gv, gf, _ = self.s.gt(e.stand, n)
+                gv, gf, _ = self.stores[e.stand].gt(e.stand, n)
                 self.mesh3d(f"/ev_real_{n}", gv, gf, (70, 110, 200), 0.3)
         if e.run == "baseline_pre":
             L.append("\n*Measured on a simplified surface for display; the exact means are at the top and in the table.*")
@@ -959,13 +1006,13 @@ class Viewer:
 
     def fill_problems(self, e):
         self.clear_problems()
-        r = self.s.run(e.run)
+        r = self.stores[e.stand].run(e.run)
         g = self.srv.gui
         with self.list_box:
             if r is None or not r["mesh"] or len(r["x"]) < 2:
                 self.buttons.append(g.add_markdown("Nothing to list."))
                 return
-        p, m = self.s.problems(e.run), self.s.mesh(r["mesh"])
+        p, m = self.stores[e.stand].problems(e.run), self.stores[e.stand].mesh(r["mesh"])
         last = len(r["x"]) - 1
         items = []  # sort key, text, state to show, (kind, id)
         seen = {}
@@ -1003,8 +1050,9 @@ class Viewer:
             self.t_pr.value = i
             self.busy = False
         self.draw()
-        r = self.s.run(self.current().run)
-        x, m = r["x"][i], self.s.mesh(r["mesh"])
+        e = self.current()
+        r = self.stores[e.stand].run(e.run)
+        x, m = r["x"][i], self.stores[e.stand].mesh(r["mesh"])
         q = x[m["tets"][key[1]]].mean(0) if key[0] == "tet" else x[key[1]]
         for c in [ev.client] if ev.client is not None else self.srv.get_clients().values():
             self.camera(c, q)
@@ -1039,21 +1087,21 @@ class Viewer:
     # ---- tables
     def tables(self):
         e = self.current()
-        self.tab_md.content = (WARN + "\n\n" if self.all.value else "") + "Mean ± SD in mm, simulated to real surface\n\n" + table(
-            self.s, list(STANDS) if self.all.value else [e.stand])
+        self.tab_md.content = (WARN + "\n\n" + WARN10 + "\n\n" if self.all.value else "") + "Mean ± SD in mm, simulated to real surface\n\n" + table(
+            self.stores, list(STANDS) if self.all.value else [e.stand])
 
     def compare(self):
         if self.busy:
             return
         e = self.current()
-        o = next((q for q in self.s.entries() if q.group != TESTS and self.full(q) == self.cmp.value), None)
+        o = next((q for q in self.everything() if q.group not in NO_EVAL and self.full(q) == self.cmp.value), None)
         if o is None:
             self.cmp_md.content = ""
             return
-        a, b = self.s.result(e), self.s.result(o)
+        a, b = self.stores[e.stand].result(e), self.stores[o.stand].result(o)
         L = [f"| Mean distance (mm) | {self.full(e)} | {self.full(o)} |", "|---|---|---|",
              *(f"| {s} | {mean_sd(a, s)} | {mean_sd(b, s)} |" for s in EVAL_SURF)]
-        self.cmp_md.content = (WARN + "\n\n" if e.stand != o.stand else "") + "\n".join(L)
+        self.cmp_md.content = (WARN10 + "\n\n" if CASE10 in (e.stand, o.stand) and e.stand != o.stand else WARN + "\n\n" if e.stand != o.stand else "") + "\n".join(L)
 
     # ---- background
     def player(self):
@@ -1068,20 +1116,20 @@ class Viewer:
         while True:
             try:
                 e = self.current()
-                n, s = [q.label for q in self.s.entries()], (e.run, self.s.signature(e.run))
+                n, s = [q.label for q in self.stores[e.stand].entries()], (e.run, self.stores[e.stand].signature(e.run))
                 if names is not None and n != names:
                     self.select_group()
                 elif sig is not None and sig[0] == s[0] and sig != s:
-                    r = self.s._runs.get(e.run)
+                    r = self.stores[e.stand]._runs.get(e.run)
                     if r and [q for q in r["sig"] if q[0] != "log.txt"] == [q for q in s[1] if q[0] != "log.txt"]:
-                        self.header(*self.s.state(e.run))  # only the log grew
+                        self.header(*self.stores[e.stand].state(e.run))  # only the log grew
                     else:
                         time.sleep(3)  # let the job finish writing
                         self.select_run()
-                elif st is not None and self.s.state(e.run)[0] != st:
-                    self.header(*self.s.state(e.run))
+                elif st is not None and self.stores[e.stand].state(e.run)[0] != st:
+                    self.header(*self.stores[e.stand].state(e.run))
                     self.tables()
-                names, sig, st = n, (e.run, self.s.signature(e.run)), self.s.state(e.run)[0]
+                names, sig, st = n, (e.run, self.stores[e.stand].signature(e.run)), self.stores[e.stand].state(e.run)[0]
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
             time.sleep(30)

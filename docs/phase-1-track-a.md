@@ -636,6 +636,8 @@ Written by the last job of the chain, 2026-12-26 12:16:
 
    Runs are grouped by Stand 1 / 2 / 3, plus a group with the gravity steps and short tests. Five views: Segmentation, Mesh, Simulation,
    Problems, Evaluation. New runs appear by themselves (checked every 30 s). Passed / failed uses the rules of the report. About 0.7 GB RAM.
+   **Case 10 added** (2026-12-27): own entries "Case 10 (final masks)" and "Case 10: gravity step" in the first dropdown; "Compare with" and the full table can
+   show both cases. Its runs have the same folder names as in case 03, so each case has its own `Store`.
    Tested with failed runs (`iw_contact`, `iw_contact_edge_A`, `full_contact`): counts of inverted tets and penetrating points and the
    mean errors are the same as in the report. Checked in a headless browser, not on a normal screen.
 
