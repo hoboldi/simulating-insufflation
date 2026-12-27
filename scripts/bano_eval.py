@@ -5,7 +5,7 @@
     .venv/bin/python scripts/bano_eval.py baseline      # "do nothing": pre surfaces vs GT
     .venv/bin/python scripts/bano_eval.py sim --surfaces outputs/bano03/sim/<run>/surfaces.npz --name <run>
 
-With --final: read the frozen masks (<out_dir>/final_masks, checksums in configs/bano03_final_masks.sha256, checked on
+With --final: read the frozen masks (<out_dir>/final_masks, checksums in configs/<out_dir name>_final_masks.sha256, checked on
 every call) and write to <out_dir>/eval_final. Without it: the old masks (r2) and <out_dir>/eval, as before.
 """
 
@@ -47,7 +47,7 @@ def eval_dir():
 
 def check_frozen(cfg):
     """Stop if a frozen file differs from the checksum in git."""
-    ref = Path(__file__).resolve().parents[1] / "configs" / "bano03_final_masks.sha256"
+    ref = Path(__file__).resolve().parents[1] / "configs" / f"{out_dir(cfg).name}_final_masks.sha256"
     for line in ref.read_text().splitlines():
         want, name = line.split()
         got = hashlib.sha256((out_dir(cfg) / "final_masks" / name).read_bytes()).hexdigest()

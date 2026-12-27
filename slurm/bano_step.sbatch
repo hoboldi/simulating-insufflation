@@ -4,6 +4,7 @@
 # Usage: sbatch slurm/bano_step.sbatch mesh <labels suffix> <name tag> <variant:level> [<variant:level> ...]
 #        sbatch slurm/bano_step.sbatch gravity <name> <bano_sim.py flags>
 #        sbatch slurm/bano_step.sbatch full <name> <bano_sim.py flags>
+# Other case: export BANO_CONFIG=configs/bano_case10.yaml and pass --output / --error (see slurm/bano_case_chain.sh)
 #SBATCH --job-name=bano_step
 #SBATCH --output=outputs/bano03/logs/step-%A.out
 #SBATCH --error=outputs/bano03/logs/step-%A.err
@@ -35,5 +36,9 @@ else
   activate sofa
   python scripts/bano_sim.py --name "$NAME" "$@" 2>&1 | { grep -v "^\[INFO\]" || true; }
   [ "${PIPESTATUS[0]}" = 0 ] || exit 1
-  python scripts/bano_gate.py "$STEP" "$NAME" || exit 1
+  RC=139
+  for _ in 1 2 3; do  # 1 = really failed; above 1 = the gate program crashed (seen on corellia, 98188): only the gate again
+    [ "$RC" -gt 1 ] && { python scripts/bano_gate.py "$STEP" "$NAME"; RC=$?; }
+  done
+  [ "$RC" = 0 ] || exit 1
 fi

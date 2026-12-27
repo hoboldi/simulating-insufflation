@@ -19,6 +19,7 @@ source ~/miniforge3/etc/profile.d/conda.sh
 # conda crashed once at the start of a job (98149): try again before giving up
 activate() { for _ in 1 2 3; do conda activate "$1"; [ "$CONDA_DEFAULT_ENV" = "$1" ] && return 0; sleep 20; done; exit 1; }
 export OMP_NUM_THREADS=4
+OUT=${BANO_OUT:-outputs/bano03}  # other case: export BANO_CONFIG and BANO_OUT, and pass --output / --error to sbatch
 RC=0
 case $1 in
   baseline)
@@ -26,7 +27,7 @@ case $1 in
     .venv/bin/python scripts/bano_eval.py baseline --final || exit 1
     ;;
   run)
-    S=outputs/bano03/sim/$2/surfaces_final.npz
+    S=$OUT/sim/$2/surfaces_final.npz
     if [ -f "$S" ]; then
       .venv/bin/python scripts/bano_eval.py sim --final --surfaces "$S" --name "$2" || RC=1
       .venv/bin/python scripts/bano_eval.py sink --final --surfaces "$S" --name "$2" || RC=1
@@ -55,5 +56,8 @@ case $1 in
 esac
 activate sofa
 python scripts/bano_report.py table || RC=1
-if [ "$1" = final ]; then python scripts/bano_report.py docs || RC=1; fi
+if [ "$1" = final ]; then
+  python scripts/bano_report.py docs || RC=1
+  [ "$OUT" = outputs/bano03 ] || python scripts/bano_compare.py || RC=1  # table next to case 03 + diagnosis of failed runs
+fi
 exit $RC

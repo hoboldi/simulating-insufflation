@@ -8,6 +8,7 @@ to import each other. Only numpy and pyyaml are required here.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -36,7 +37,8 @@ def _merge(a: dict, b: dict) -> dict:
 def load_config(path: str | Path | None = None) -> dict:
     """Load the config and merge the case's local values from docs/local/<name>.local.yaml (gitignored; holds
     coordinates read from the scans, e.g. the pelvic limit, which do not go into the public repo)."""
-    path = Path(path or DEFAULT_CONFIG)
+    path = Path(path or os.environ.get("BANO_CONFIG") or DEFAULT_CONFIG)  # BANO_CONFIG: case of a whole job chain
+    path = path if path.is_absolute() else REPO_ROOT / path
     cfg = yaml.safe_load(path.read_text())
     local = REPO_ROOT / "docs" / "local" / f"{path.stem}.local.yaml"
     if local.is_file():

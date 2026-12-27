@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from datetime import datetime
@@ -34,19 +35,30 @@ MATERIAL = {1: "wall", 2: "diaphragm", 3: "abdominal viscera", 4: "thoracic visc
 DEV = "[deviation from Bano: 12 mmHg also on the viscera]"
 RUNS = (("baseline_pre", '"Do nothing" (pre CT surfaces)'), ("nw_tied", "Bano, viscera bonded to the wall"),
         ("sc_contact", "Bano with contact"), ("sc_contact_A", f"Variant A with contact {DEV}"))
+OUT_NAME = "bano03"  # set in main
 GRAVITY = "sc_gravity"  # gravity step of the contact runs: same contact settings in every step (2026-12-25)
 OLD_RUNS = (("iw_tied_rest", "Bano, viscera bonded to the wall"), ("iw_contact", "Bano with contact, without edge contacts"),
             ("iw_contact_edge", "Bano with contact"), ("iw_contact_edge_A", f"Variant A with contact {DEV}"))
 TESTS = (("test_sc_bano", "load of Bano"), ("test_sc_A", "load of variant A"))
 
 
+def for_case(cfg):
+    """Case 03 has short tests and older runs on the old mesh; the other cases have only the final chain (same run names)."""
+    global TESTS, OLD_RUNS, TITLE, VOLUME_CHECK, MARK
+    no = cfg["case"].rsplit("_", 1)[-1]
+    TITLE, VOLUME_CHECK, MARK = f"Case {no}", "volume_check_innerwall2.json", "sc"
+    if no != "03":
+        TESTS, OLD_RUNS, VOLUME_CHECK, MARK = (), (), "volume_check_innerwall.json", f"case{no}"
+
+
 def in_queue(name):
-    """True if a job with this run name is still pending or running (sacct does not work on this cluster)."""
+    """True if the job of this run is still pending or running (sacct does not work on this cluster). Only the run's own
+    job counts, not jobs that name it as an input (--reuse-gravity), and only jobs of the same case (BANO_CONFIG)."""
     q = subprocess.run(["squeue", "--me", "-h", "-t", "PENDING,RUNNING", "-o", "%i"], capture_output=True, text=True)
     for j in q.stdout.split():
         s = subprocess.run(["scontrol", "show", "job", "-dd", j], capture_output=True, text=True).stdout
-        cmd = next((ln for ln in s.splitlines() if "Command=" in ln), "")
-        if "bano_step.sbatch" in cmd and f" {name} " in cmd + " ":
+        m = re.search(r"bano_step\.sbatch (?:gravity|full|gravtest) (\S+)", s)
+        if m and m.group(1) == name and f"{OUT_NAME}/logs/" in s:
             return True
     return False
 
@@ -187,7 +199,7 @@ def verdict_of(od, name):
     if not (od / "sim" / name / "result.npz").is_file():
         return "failed", ["no result (stopped by a check, crash or time limit)"]
     with contextlib.redirect_stdout(io.StringIO()):
-        return gravity_verdict(load_config(None), name)
+        return gravity_verdict(load_config(f"configs/bano_case{od.name[-2:]}.yaml"), name)
 
 
 def outcome(od, states):
@@ -204,7 +216,7 @@ def outcome(od, states):
 
 
 def masks_unchanged(od):
-    r = subprocess.run(["sha256sum", "-c", str(Path(__file__).resolve().parents[1] / "configs" / "bano03_final_masks.sha256")],
+    r = subprocess.run(["sha256sum", "-c", str(Path(__file__).resolve().parents[1] / "configs" / f"{od.name}_final_masks.sha256")],
                        cwd=od / "final_masks", capture_output=True, text=True)
     return r.returncode == 0
 
@@ -222,7 +234,7 @@ def cmd_table(cfg, od):
     gas_mask, gas_hu = v_cav - v_visc_post, real["gas"].sum() * vox
     pz = np.load(od / "final_masks" / "pre_labels.npz")
     v_visc_pre = (pz["labels"] == 3).sum() * float(np.prod(pz["spacing"])) / 1e6
-    vc = json.loads((od / "eval" / "volume_check_innerwall2.json").read_text())["volumes"]
+    vc = json.loads((od / "eval" / VOLUME_CHECK).read_text())["volumes"]
     dv = (vc["pre"]["tissue_ml"] - vc["post"]["tissue_ml"]) / 1000
 
     rows, states, gt_lift = {"new": [], "old": []}, [], None
@@ -290,17 +302,17 @@ def cmd_table(cfg, od):
                      + f". Inverted tets in {h.get('bad')} of {h.get('steps')} steps at full pressure, {st['pen_nodes_over_1mm']} viscera "
                        f"nodes more than 1 mm inside the wall, {st['how_far']}")
 
-    L = [f"# Case 03, results on the frozen masks ({datetime.now():%Y-%m-%d %H:%M})", "",
+    L = [f"# {TITLE}, results on the frozen masks ({datetime.now():%Y-%m-%d %H:%M})", "",
          "Distances simulated surface to real post CT surface in mm: median / mean ± SD.", "",
-         "**All runs on the new mesh** (weak spots removed)", "", *head,
+         *(["**All runs on the new mesh** (weak spots removed)", ""] if OLD_RUNS else []), *head,
          "| Bano 2012, pig 1 (paper, other animal) | 2.7 / 3.2 ± 2.2 | 2.4 / 3.4 ± 3.0 | 1.5 / 2.9 ± 3.5 | – | – | – | – | – |",
          *rows["new"],
          f"| Real post CT | 0 | 0 | 0 | {gas_mask:.2f} (masks) / {gas_hu:.2f} (CT density) | {gt_lift or '–'} | – | – | – |", "",
          "**Passed or failed** (final hold = every step at full pressure)", "", *verdict["new"], "",
          "**Outcome**", "", *outcome(od, states),
          f"- Frozen masks unchanged (checksums): {'yes' if masks_unchanged(od) else 'NO'}.", "",
-         "**Short test on the new mesh, before the full runs**", "", *tests, "", *notes,
-         "## Earlier runs on the old mesh (same rules, not directly comparable)", "", *head, *rows["old"], "", *verdict["old"], "",
+         *(["**Short test on the new mesh, before the full runs**", "", *tests, ""] if TESTS else []), *notes,
+         *(["## Earlier runs on the old mesh (same rules, not directly comparable)", "", *head, *rows["old"], "", *verdict["old"], ""] if OLD_RUNS else []),
          f"**Limitation, volume difference:** the viscera mask has {v_visc_pre:.2f} L in the pre CT and {v_visc_post:.2f} L in the post "
          f"CT. Without bowel gas {dv:.2f} L remain unexplained ({100 * dv / (vc['pre']['tissue_ml'] / 1000):.0f} %). The simulation cannot "
          "lose this volume, so part of the viscera error and of the gas error comes from it. It was not corrected.", "",
@@ -386,9 +398,9 @@ def cmd_docs(cfg, od):
     for f, body in ((root / "docs" / "phase-1-track-a.md", [f"Written by the last job of the chain, {stamp}:", "", *outcome(od, states), *tests]),
                     (root / "docs" / "local" / "phase-1-track-a-findings.md",
                      [f"Written by the last job of the chain, {stamp}. Copy of the main table in report.md:", "",
-                      *[ln for ln in rep[: rep.index("**Outcome**")] if ln.startswith(("|", "- "))], "", *outcome(od, states), *[ln for ln in rep if "(`test_sc_" in ln]])):
+                      *[ln for ln in rep[: rep.index("**Outcome**")] if ln.startswith(("|", "- "))], "", *outcome(od, states), *[ln for ln in rep if TESTS and "(`test_sc_" in ln]])):
         s = f.read_text()
-        a, b = "<!-- result sc: start -->", "<!-- result sc: end -->"
+        a, b = f"<!-- result {MARK}: start -->", f"<!-- result {MARK}: end -->"
         assert s.count(a) == 1 and s.count(b) == 1, f"markers missing in {f}"
         f.write_text(s[: s.index(a) + len(a)] + "\n" + "\n".join(body) + "\n" + s[s.index(b):])
     print("docs updated")
@@ -403,6 +415,9 @@ def main():
     a = ap.parse_args()
     cfg = load_config(a.config)
     od = out_dir(cfg)
+    global OUT_NAME
+    OUT_NAME = od.name
+    for_case(cfg)
     sys.exit({"table": lambda: cmd_table(cfg, od), "docs": lambda: cmd_docs(cfg, od), "gravity": lambda: cmd_gravity(cfg, od, a.name)}[a.what]())
 
 

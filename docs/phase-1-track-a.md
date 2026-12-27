@@ -652,7 +652,7 @@ Written by the last job of the chain, 2026-12-26 12:16:
    shows where the post viscera mask is smaller. Output: `outputs/bano03/diagnosis/`; half-page summary with the numbers:
    `docs/local/case03-diagnosis.md` (both not in git).
 
-24. **Case 10, segmentation only** (started 2026-12-26). No mesh and no simulation before Adrian approves the masks.
+24. **Case 10, segmentation** (2026-12-26). Masks approved and frozen on 2026-12-27, see point 25.
    - **Same parameters as case 03:** `configs/bano_case10.yaml`; `scripts/bano_same_params.py configs/bano_case10.yaml` checks that only the case
      and the paths differ. Coordinates read from the scans (pelvic limit, x of the spine) are in `docs/local/bano_case10.local.yaml`.
    - **Masks:** nnInteractive only; case 10 has no manual labels. The prompts of each CT are placed on that CT alone.
@@ -663,16 +663,53 @@ Written by the last job of the chain, 2026-12-26 12:16:
      holds coordinates of case 03; case 10 has no box unless `regions.back_box` is set.
    - **New check:** `scripts/bano_mask_check.py --config <cfg> --pre <labels> --post <post_eval>` gives wall thickness (smallest, percentiles, thin
      spots with CT index), viscera volume pre and post with and without gas, kidneys, and the overlays. Tested on the frozen masks of case 03.
-   - **State 2026-12-26, 15:20: masks finished, waiting for Adrian's approval.** Not frozen, no mesh, no simulation. Overlays: `outputs/bano10/check/`.
+   - **State 2026-12-26, 15:20:** masks finished (approved the next day). Overlays: `outputs/bano10/check/`.
      Rebuild from the nnInteractive masks: `bash outputs/bano10/logs/build_all.sh`.
    - **Learned:** (1) the wall thickness check found a large area where the pre wall was counted as viscera; two of the three masks had the same error,
      so the majority alone does not catch it. (2) Many points in one object can make nnInteractive grow over the body or switch to one organ: check
      the voxel count after each point (`*.done` file). (3) Rectum and gas-filled loop are extra own objects (`--keep`).
-   - **Open decision:** this pre CT already contains free air in the abdomen. The unchanged pipeline counts it as viscera, because it adds gas that touches the block.
+   - **Decided (Adrian, 2026-12-27):** this pre CT already contains free air in the abdomen. It stays counted as viscera, as the unchanged pipeline does; listed as a limitation.
    - **Resume:** GPU server `sbatch --output=outputs/bano10/logs/nnint-%A.out --error=outputs/bano10/logs/nnint-%A.err slurm/bano_nnint.sbatch serve
      --config configs/bano_case10.yaml`, requests with `bano_regions.py request --config configs/bano_case10.yaml --phase .. --region ..`. Then
      `bano_innerwall.py` (pre), `bano_regions.py build`, `bano_eval.py register`, `bano_innerwall.py` (post), `bano_regions.py build_post`, `bano_volume_check.py`,
      `bano_mask_check.py`. State and numbers: `docs/local/phase-1-track-a-findings.md`.
+
+25. **Case 10, full chain with the final settings of case 03** (2026-12-27; jobs run without a session).
+   - **Out-of-memory kills of 2026-12-26: no damage.** Both killed processes were a display script that only writes pictures to a temporary folder. All 110 files
+     of case 10 were read completely, and the CT cache is identical to the source volumes.
+   - **Masks approved** (Adrian, pre and post, free air counted as viscera) **and frozen:** `outputs/bano10/final_masks/`, checksums in `configs/bano10_final_masks.sha256`,
+     checked at every evaluation.
+   - **Meshes** (98490, with the weak spot rule): both gates passed, no weak spot left.
+   - **Gravity and table: passed** (`scripts/bano_table_check.py`; image `outputs/bano10/check/table_contact_contact_coarse_smooth4_iw.png`). Gravity points to the
+     table, and the fixed strip lies where the pig touches it, beside the spine. Limits [A], set before the result: angle 5 deg, median gap 8 mm, 20 mm to the centre of the contact area.
+     The first version of the check missed the gap limit in both cases: it used the table mask, which holds only pieces of the board under the pig. The board is now
+     found in the CT itself; the limits are unchanged. First result kept as `*_first_table_mask.*`.
+   - **Same settings as case 03:** `slurm/bano_case_chain.sh` holds the exact flags of `sc_gravity`, `nw_tied`, `sc_contact`, `sc_contact_A` (same run names in `outputs/bano10/sim/`);
+     `scripts/bano_same_params.py` compares the configs. The simulation code is unchanged since the case 03 runs. The case is chosen with `BANO_CONFIG` and `BANO_OUT`.
+     Not run: the short tests of case 03 (`test_sc_*`), they restart from an old run that case 10 does not have.
+   - **Rules:** 1 mm rule unchanged. A slightly missed gravity step (at most 5 nodes, none deeper than 3 mm, no inverted tets) lets the runs start, labelled as failed. A failed step
+     is only diagnosed: no fix, no repeat, no change because of case 10 results.
+   - **Limitations of case 10:** free air in the pre CT counted as viscera; opening in the abdominal wall; pig lies rolled; viscera mask smaller in the post CT;
+     wall nodes inside the viscera are reported but no pass rule.
+
+   | Job | What | Starts |
+   |---|---|---|
+   | 98491 | gravity with contact, `sc_gravity` (13.6 h in case 03) | running since 2026-12-27, 14:01 |
+   | 98492 | bonded run, `nw_tied` | when CPUs are free |
+   | 98493 / 98494 | Bano with contact `sc_contact` / variant A `sc_contact_A` (about 4 h each in case 03) | if gravity passes or misses only slightly |
+   | 98495 | "do nothing" | when CPUs are free |
+   | 98496 | diagnosis of the gravity step | after 98491 |
+   | 98497 / 98498 / 98499 | evaluation of bonded / Bano / variant A, also if failed | after each run and 98495 |
+   | 98500 | final report, result block below, table next to case 03, short diagnosis of failed runs (`scripts/bano_compare.py`) | after everything |
+
+   **Result** (written by the last job; table with case 03 next to case 10 in `outputs/bano10/eval_final/compare.md` and in the local findings):
+<!-- result case10: start -->
+Not finished yet.
+<!-- result case10: end -->
+
+   **How to resume:** `squeue --me`. If the last job is gone, everything is written: `outputs/bano10/eval_final/report.md` and `compare.md`, and the block above (not committed).
+   Write again (env `sofa`, `export BANO_CONFIG=configs/bano_case10.yaml BANO_OUT=outputs/bano10`): `python scripts/bano_report.py table`, `python scripts/bano_report.py docs`,
+   `python scripts/bano_compare.py`. Logs: `outputs/bano10/logs/`. While jobs wait, do not edit `scripts/`, `slurm/`, `configs/` or `insufflation/` (except the debug viewer).
 
 **How to resume (state 2026-12-25, 02:35):** work on case 03 ends with this chain: no further fix and no further run for case 03.
 1. `squeue --me`. If the final job is gone, everything is finished: the result block above and `outputs/bano03/eval_final/report.md` are written
