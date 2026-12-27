@@ -697,11 +697,11 @@ Written by the last job of the chain, 2026-12-26 12:16:
    | Job | What | Starts |
    |---|---|---|
    | 98491 | gravity with contact, `sc_gravity` (13.6 h in case 03) | running since 2026-12-27, 14:01 |
-   | 98492 | bonded run, `nw_tied` | when CPUs are free |
+   | 98492 | bonded run, `nw_tied` | **done, passed** (2026-12-27, 14:27) |
    | 98493 / 98494 | Bano with contact `sc_contact` / variant A `sc_contact_A` (about 4 h each in case 03) | if gravity passes or misses only slightly |
-   | 98495 | "do nothing" | when CPUs are free |
+   | 98495 | "do nothing" | **done** |
    | 98496 | diagnosis of the gravity step | after 98491 |
-   | 98497 / 98498 / 98499 | evaluation of bonded / Bano / variant A, also if failed | after each run and 98495 |
+   | 98497 / 98498 / 98499 | evaluation of bonded (**done**) / Bano / variant A, also if failed | after each run and 98495 |
    | 98500 | final report, result block below, table next to case 03, short diagnosis of failed runs (`scripts/bano_compare.py`) | after everything |
 
    **Result** (written by the last job; table with case 03 next to case 10 in `outputs/bano10/eval_final/compare.md` and in the local findings):
