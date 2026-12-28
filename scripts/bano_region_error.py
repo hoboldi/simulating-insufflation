@@ -167,11 +167,13 @@ def main():
 
     # ---------------------------------------------------------------- 3. estimates (assumptions named in the key)
     tot_pre = pre_v.sum() * ml0
+    vc = json.loads((od / "eval" / "volume_check_innerwall2.json").read_text())["volumes"]
+    tissue_loss = vc["pre"]["tissue_ml"] - vc["post"]["tissue_ml"]  # measured in the CTs, so not written here (public repo)
     for name, _ in RUNS:
         s = sink[name]
         sim_loss = s["sim_start_ml"] - s["sim_end_ml"]
         e = {}
-        for loss_nm, loss in (("0.67 L (tissue without bowel gas)", 675.0), ("0.67 L minus the loss the run already has", 675.0 - sim_loss)):
+        for loss_nm, loss in (("tissue without bowel gas", tissue_loss), ("the same minus the loss the run already has", tissue_loss - sim_loss)):
             f = loss / tot_pre
             e[loss_nm] = {"loss_ml": loss,
                           "upper bound: all taken from the front window": loss * 1000 / (s["area_cm2"] * 100),
