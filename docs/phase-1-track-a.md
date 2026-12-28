@@ -706,8 +706,19 @@ Written by the last job of the chain, 2026-12-26 12:16:
 
    **Result** (written by the last job; table with case 03 next to case 10 in `outputs/bano10/eval_final/compare.md` and in the local findings):
 <!-- result case10: start -->
-Not finished yet.
+Written by the last job of the chain, 2026-12-28 09:40:
+
+- Gravity step of the contact runs (`sc_gravity`): passed.
+- Bano, viscera bonded to the wall (`nw_tied`): passed.
+- Bano with contact (`sc_contact`): FAILED.
+- Variant A with contact [deviation from Bano: 12 mmHg also on the viscera] (`sc_contact_A`): FAILED.
 <!-- result case10: end -->
+
+   **Why both contact runs failed** (2026-12-28, read from the saved states, no new run). In each run one single viscera node, a different one in each run, slipped through the
+   wall during the pressure ramp. After that the contact holds it on the wrong side at exactly the contact distance (1.0 mm). This distance equals the limit of the rule, so
+   the rule is missed only by rounding. The slip itself is real: the node should not be inside the wall at all. Everything else was met: gravity passed, no inverted tets,
+   at rest, 12 mmHg reached. The rule stays unchanged and the runs count as failed; no fix, no new run.
+   **State 2026-12-28:** all jobs of case 10 are finished.
 
    **How to resume:** `squeue --me`. If the last job is gone, everything is written: `outputs/bano10/eval_final/report.md` and `compare.md`, and the block above (not committed).
    Write again (env `sofa`, `export BANO_CONFIG=configs/bano_case10.yaml BANO_OUT=outputs/bano10`): `python scripts/bano_report.py table`, `python scripts/bano_report.py docs`,
