@@ -1,10 +1,161 @@
-# Phase 1, track A: Bano et al. 2012 end to end on one pig
+# Phase 1, track A: Bano et al. 2012 end to end
 
-Branch `sim-phase1-track-a`. Method and how to run it. No data, no per-case numbers, no images here: those are in
-`docs/local/bano-case03-report.md` and `docs/local/phase-1-track-a-findings.md` (gitignored).
+Reproduces Bano et al. 2012 (`docs/context/bano-2012.md`) on two pigs of the ATLAS data (case 03 and case 10): pre CT -> masks -> mesh -> gravity ->
+12 mmHg -> comparison with the real post CT. Branch `sim-phase1-track-a`.
 
-Status (2026-12-22): see the table at the end. All parameters: `configs/bano_case03.yaml`.
-All outputs: `outputs/bano03/` (gitignored).
+**This repo is public.** No data, no images, no coordinates, no anatomy numbers and no result tables of single animals in this file. They are in `docs/local/` and
+`outputs/` (both gitignored). [A] = own assumption.
+
+# START HERE (state 2026-12-28)
+
+Read this part first, then `docs/local/phase-1-track-a-handover.md` (result numbers, cluster details, how Adrian wants to work). The rest of this file is
+method (stages 0 to 5) and history (stage 6, points 1 to 25); look things up there when needed.
+
+## 1. Current state
+
+- **Case 03 and case 10 are both finished.** No job is running or waiting, nothing has to be cleaned up.
+- **There is no valid contact run yet.** In both cases Bano's model with contact and variant A FAILED the 1 mm rule, by one single viscera node per run.
+- Case 03 is **closed** (Adrian): no further run and no further fix. For case 10 no fix and no repeat was allowed either. What comes next is Adrian's decision (section 8).
+- Git: everything is committed locally. `origin/sim-phase1-track-a` ends at `76c1859` (final result of case 03); the later commits are not pushed.
+
+## 2. Final results
+
+| Step | Run name | Case 03 | Case 10 |
+|---|---|---|---|
+| "Do nothing" (pre CT surfaces, reference) | `baseline_pre` | evaluated | evaluated |
+| Bano, viscera bonded to the wall (no contact) | `nw_tied` | **passed** | **passed** |
+| Gravity with contact | `sc_gravity` | **passed** | **passed** |
+| Bano with contact | `sc_contact` | **FAILED** the 1 mm rule | **FAILED** the 1 mm rule |
+| Variant A with contact (12 mmHg also on the viscera, deviation from Bano) | `sc_contact_A` | **FAILED** the 1 mm rule | **FAILED** the 1 mm rule |
+
+All four failed runs reached 12 mmHg, came to rest and have no inverted tets in the final hold. Only one viscera node per run slipped through the wall during the pressure ramp:
+- **Case 03:** the same node in both runs. A wall node close to it was already inside the viscera after the gravity step. Probably linked, not tested.
+- **Case 10:** a different node in each run. After the slip, contact holds the node on the wrong side at exactly the contact distance. That distance is 1.0 mm, the same as the limit,
+  so rounding decides about the rule. The slip itself is real, so the runs count as failed.
+
+What the numbers show (numbers of failed runs describe the last state and are no valid result):
+- Same order in both pigs: variant A is closest to the real post CT, then Bano with contact, then bonded.
+- The viscera are the weak point. They sink much less than in the real CT. By the mean distance, no run of case 10 is clearly better for the viscera than "do nothing"; in case 03 only variant A is.
+- The viscera mask is smaller in the post CT than in the pre CT in both cases. The simulation cannot lose this volume. This explains part of the error, how much is not known.
+- Case 10 fits worse than case 03 overall. The reason is not tested.
+
+**Tables with all numbers:** `outputs/bano10/eval_final/compare.md` (both cases side by side), `outputs/bano03/eval_final/report.md`, `outputs/bano10/eval_final/report.md`; copy in the local handover.
+
+## 3. Where everything is
+
+`NN` = `03` or `10`. Same structure and same run names in both folders.
+
+| What | Path |
+|---|---|
+| Parameters | `configs/bano_caseNN.yaml`; coordinates read from the scans: `docs/local/bano_caseNN.local.yaml` (merged by `load_config`) |
+| **Frozen masks** (read-only) | `outputs/banoNN/final_masks/`: `pre_labels.npz`, `post_eval.npz`, `pre_kidneys.npz`, `registration.json` |
+| Checksums of the masks (in git) | `configs/banoNN_final_masks.sha256` |
+| **Meshes** of the final runs | `outputs/banoNN/mesh/contact_coarse_smooth4_iw.npz` (contact), `tied_coarse_smooth4_iw.npz` (bonded), checks in the `.json` next to them |
+| **Runs** | `outputs/banoNN/sim/<run>/`: `log.txt`, `checks.json` (all flags and settings), `result.npz` (states over time), `surfaces_final.npz`, `diag_*.json` |
+| **Evaluation** on the frozen masks | `outputs/banoNN/eval_final/`: `report.md`, `report.json`, `result_<run>.json`, `sink_<run>.json`, `notes.md` (fixed text with the limitations) |
+| Job logs | `outputs/banoNN/logs/step-<job>.out`, `eval-<job>.out` |
+| Diagnosis of the viscera error, case 03 | `outputs/bano03/diagnosis/`, summary `docs/local/case03-diagnosis.md` |
+| Overlays, wall thickness, table check | `outputs/banoNN/check/` |
+| Older results on old masks (`eval/`) and older runs | only for the history; must not be mixed with `eval_final/` |
+
+Check the masks: `(cd outputs/bano10/final_masks && sha256sum -c ../../../configs/bano10_final_masks.sha256)`, same with `03`.
+
+**Debug viewer** (both cases, five views, reads saved files only): `.venv/bin/python -m insufflation.debug_viewer` (port 8083, Ports tab of VS Code); `--list` shows which data exists.
+It ends with the session that started it.
+
+## 4. How to submit jobs
+
+Always from the repo root of this worktree, on Adrian's order only (section 7). The session needs no GPU; it must not run on the login node.
+
+```bash
+squeue --me                                             # sacct does not work on this cluster
+
+# full chain of ONE NEW case NN with the final settings (needs its config, frozen masks + checksum file, and both meshes)
+DRY=1 bash slurm/bano_case_chain.sh runs NN             # only prints the sbatch commands
+bash slurm/bano_case_chain.sh runs NN                   # gravity -> Bano + variant A; bonded in parallel; prints the 4 job IDs
+bash slurm/bano_case_chain.sh eval NN <gravity> <bonded> <bano> <variantA>   # evaluation after each run + last job (report, docs, table next to case 03)
+
+# single steps of another case: choose the case with two variables and redirect the logs
+export BANO_CONFIG=configs/bano_caseNN.yaml BANO_OUT=outputs/banoNN
+LOG="--output=$BANO_OUT/logs/step-%A.out --error=$BANO_OUT/logs/step-%A.err"
+sbatch $LOG slurm/bano_step.sbatch mesh _innerwall _iw contact:coarse_smooth4 tied:coarse_smooth4
+sbatch $LOG slurm/bano_step.sbatch full <NEW run name> <bano_sim.py flags>
+
+# write the report again (no simulation, about 20 s, conda env sofa, with BANO_CONFIG and BANO_OUT as above)
+python scripts/bano_report.py table && python scripts/bano_report.py docs && python scripts/bano_compare.py    # bano_compare: not for case 03
+```
+
+- Without the two variables every script uses case 03.
+- `slurm/bano_step.sbatch` runs one step and then its gate (`scripts/bano_gate.py`). A failed gate fails the job, so `afterok` stops the chain. Evaluations use `afterany` and also report failed runs.
+- The exact flags of the final settings are in `slurm/bano_case_chain.sh`, and in `checks.json` of every run.
+- Times with 12 CPUs, 16 GB: gravity 13 to 15 h, each contact run 2.5 to 4 h; bonded about 15 min with 4 CPUs. No GPU needed. Only nnInteractive needs one (`slurm/bano_nnint.sbatch`).
+- Before the chain of a new case: `scripts/bano_same_params.py <config>` (same parameters as case 03), `scripts/bano_mask_check.py`, `scripts/bano_table_check.py` (gravity to the table, fixed strip on the table).
+  The last job needs the markers `result caseNN` in this file and `result caseNN` / `compare banoNN` in the local findings (copy those of case 10). Segmentation steps: point 24.
+
+## 5. Environments
+
+`.venv` = data, evaluation, viewer; conda `sofa` = simulation, gate, report, compare; conda `mesh` = meshes; `~/envs/nnint` = nnInteractive. Conda: `source ~/miniforge3/etc/profile.d/conda.sh`.
+How they were built: section "Environments" below.
+
+## 6. Known pitfalls
+
+**Jobs and files**
+- **`bano_case_chain.sh runs 03` or `runs 10` would overwrite the final runs.** A run name that exists is overwritten without a question. Use a new name for every new run, and a new level name for every new mesh.
+- While jobs run or wait, do not edit `scripts/`, `insufflation/`, `slurm/` or `configs/` in this worktree: jobs read the files when they start. Exception: `insufflation/debug_viewer.py`.
+- `bano_eval.py` without `--final` uses the old masks and writes to `eval/`. Always use `--final`.
+- A long time limit can hold a short job back for days in a full queue. Set about 5 x the expected time.
+- conda or Python sometimes crashes at the start of a job. The batch files try again; a crash is not a failed rule. Read the log before judging.
+- `docs/local/` is a link to the folder of the main checkout, so it is shared with the other worktrees. The git stash is shared too: never a bare `git stash`.
+- The cluster has no backups.
+
+**Simulation**
+- The contact is point against triangle (both sides), plus wall edges on ridges. A node that is on the wrong side once is held there, at the contact distance.
+- The contact distance (1.0 mm) equals the limit of the 1 mm rule: a node that slipped can end up a hair above or below it. So also look at which nodes are inside the wall at any depth.
+- Every step, also gravity, must have the same contact settings. `prepare_contact` in `bano_sim.py` checks this.
+- Wall nodes inside the viscera are reported, but are no pass rule. A run can pass with them.
+- Short tests that restart from the shape of an old run can miss a slip that comes earlier in the ramp (happened in case 03).
+- Surface nodes with fewer than 3 tets fold over; the mesh level `coarse_smooth4` repairs them. CGAL gives slightly different meshes each time, so never rebuild a mesh that a run uses.
+
+**Segmentation**
+- nnInteractive can count abdominal wall as viscera, also in two of three masks at the same place: check the wall thickness, not only the majority.
+- Many points in one object can make the mask grow over the body or switch to one organ. Check the voxel count after each point.
+- The table mask of the work grid holds only pieces of the board under the pig. `bano_table_check.py` finds the board in the CT itself.
+
+## 7. Rules agreed with Adrian
+
+**Pass rules (fixed before the results, not to be changed)**
+1. A run passes only if it finished at full pressure, has no inverted tets in **any** step of the final hold, is at rest (99 % of the nodes moved less than 0.1 mm in the last 0.5 s) and, with contact, has
+   **no viscera node more than 1 mm inside the wall**.
+2. Gravity step: same 1 mm rule. If only this rule is missed, by at most 5 nodes, none deeper than 3 mm, no inverted tets, the following runs still start but are labelled "FAILED: gravity step".
+3. Failed runs stay in the table, marked FAILED, with how far they got and why. They are never presented as valid results.
+
+**Science**
+4. The frozen masks of case 03 and case 10 are never changed. New masks need Adrian's approval (images) before they are frozen or simulated.
+5. 12 mmHg, Bano's stiffness values and the settings stay the same for all cases. Nothing is changed because of a result; nothing is tuned towards the post CT.
+6. The post CT and manual labels are never used for the pre masks or the simulation, only for evaluation. Each CT is judged alone: the boundary follows the inner side of the abdominal wall as visible in that CT.
+   Volumes of pre and post are not forced to match.
+7. Variant A is always marked as a deviation from Bano. Own assumptions are marked [A]. Claims stay grounded in the papers.
+8. Case 10: the free air in the pre CT stays counted as viscera; free air and the opening in the abdominal wall are listed as limitations.
+9. Case 03 is closed: no new simulation and no new fix.
+10. If a step fails: short diagnosis from the saved states, no fix without approval.
+
+**Working**
+11. Nothing that patient or animal data can be read from goes into git: no CT, meshes, images, coordinates or numbers of single animals (`docs/local/` instead).
+12. Ask before `rm`, `scp`, `sbatch`, pushing or any upload. An order for a job chain covers only that chain. **No push** unless Adrian says so; never to `main`.
+13. Nothing heavy on the login node; anything above 8 GB goes through Slurm.
+14. Commit locally on this branch. Update this file and the local findings with job IDs early, so the work survives a lost session.
+
+## 8. Open, Adrian decides
+
+- What to do about the contact that still loses single nodes: accept and report the failed runs as they are, or allow a new fix (then for a new run name, and not based on case 10 results).
+- Whether a further case is run with the same settings.
+- When to push the local commits and how the results go into the slides or the report.
+
+---
+
+# Method and history
+
+Longer texts with numbers of the single animals were moved to the full private log, `docs/local/phase-1-track-a-log-full-2026-12-28.md`.
 
 ## Environments
 
@@ -21,7 +172,7 @@ The nnInteractive model weights (`nnInteractive_v2.0`, in `~/.nninteractive`) ar
 SOFA: always activate the env (or set `SOFA_ROOT=$CONDA_PREFIX SOFAPYTHON3_ROOT=$CONDA_PREFIX`), otherwise SOFA loads
 its libraries twice.
 
-The envs exchange data only through files in `outputs/bano03/` (`.npz`, `.npy`, `.json`).
+The envs exchange data only through files in the output folder of the case (`.npz`, `.npy`, `.json`).
 
 ## Stage 0: cache
 
@@ -63,7 +214,7 @@ Loop that was used: write prompts, `request`, `show` (axial/coronal/sagittal PNG
 
 ## How to run (whole chain)
 
-On a compute node (never on vulcan), from the repo root:
+**Old chain of the first day** (first masks, bonded only; the final chain is in START HERE, section 4). On a compute node, never on the login node, from the repo root:
 
 ```bash
 bash scripts/bano_all.sh                 # inside a GPU job (nnInteractive runs in-process)
@@ -75,24 +226,6 @@ It needs the prompts in `outputs/bano03/prompts/` (not in git). The SOFA run tak
 part alone use `sbatch slurm/bano_sim.sbatch --mesh tied_coarse_smooth2 --steps full --name full_smooth2 --fp-iters 1`.
 Viewer: `.venv/bin/python -m insufflation.bano_viewer --port 8082` (needs `scripts/bano_pack_viewer.py --runs ...` first;
 refuses ports 8080/8081).
-
-## Status
-
-| Stage | State |
-|---|---|
-| 0 cache | done |
-| 1 regions | done for pre (all checks pass) and post (evaluation masks) |
-| 2 evaluation | done: registration, metric, baseline (`insufflation/quick_eval.py`, `scripts/bano_eval.py`) |
-| 3 meshes | done (tied variant; main mesh `coarse_smooth2`) |
-| 4 simulation | done with the tied fallback (no contact); runs and checks in the local report |
-| 5 sensitivity, viewer, report | done (pressure, viscera E, wall ν, mesh); results in the local report |
-
-Open (in order of use): contact between viscera and wall (Bano's actual setup; the tied fallback lets the viscera
-reach into the wall and keeps them from sinking), a load on the viscera, a finer mesh with a preconditioned
-iterative solver, the pre/post segmentation mismatch at the pelvis.
-
-Resume: everything is in `outputs/bano03/` and can be rebuilt with `scripts/bano_all.sh --skip-seg`. The last Slurm
-jobs were 97991 (main run) and 97993–97996 (sensitivity); all finished, none to clean up.
 
 Evaluation fixes (2026-12-22): the skin of a tied mesh is the largest component of the outer boundary (small
 crack remnants inside the body were counted as skin before); front lift is measured on dense face samples and
@@ -185,7 +318,9 @@ the parent's MechanicalObject). Loads are ramped with a smooth step by a Python 
 - Outputs per run in `outputs/bano03/sim/<name>/`: `log.txt`, `checks.json`, `rest.npy` (gravity-free shape),
   `result.npz` (node positions per stage), `surfaces_start.npz` / `surfaces_final.npz` (for `bano_eval.py sim`).
 
-## Stage 6: contact (Bano's separate bodies), in progress since 2026-12-22
+## Stage 6: contact (Bano's separate bodies), history 2026-12-22 to 2026-12-28
+
+The final state is in START HERE. The points below are kept in the order in which they happened; "now", "next" and "open" mean the date of the point.
 
 Goal (main result): Bano as in the paper: separate bodies, frictionless contact (our assumption), 12 mmHg on the
 inner wall surface only. Pressure on the viscera (variant A) is run once more with contact at the end, as a variant.
@@ -197,12 +332,12 @@ Plan and status (update after each step):
 | C0 | case coordinates out of the public config (`docs/local/bano_case03.local.yaml`, merged by `load_config`) | | done |
 | C1 | mesh with separate bodies (`bano_mesh.py --variant contact`): conforming CGAL mesh of the r2 regions; pieces of a body joined only by an edge/node relabelled (`contact_mesh.relabel_islands`); all abdominal-viscera interface nodes split except the area around the kidneys (`crack_contact`); spikes relabelled (`relabel_spikes`, see attempt 6); free viscera surface moved 1 mm inward (`inward_gap`), no node inside the wall | volumes within 2 % (the 1 mm gap costs ~3 % of the viscera volume), no inverted tets, no hanging tets | done: synthetic and real (`contact_coarse_smooth2`) |
 | C2 | SOFA contact on the synthetic torso (`bano_sim.py --contact`): FreeMotionAnimationLoop, BlockGaussSeidelConstraintSolver, LocalMinDistance (alarm 3 mm, contact 0.5 mm), FrictionContactConstraint mu=0, triangle/line/point models on both sides, UncoupledConstraintCorrection with compliance 1/m per node | viscera < 1 mm inside the wall, nothing inverted, at rest | done (attempt 13, `synth_contact_p15`): LocalMinDistance without cone filter, triangle + point models, alarm 2 mm; pressure only, synthetic wall E x3 |
-| C3 | real pig: same, gravity (inverse + forward) and 12 mmHg on the free inner wall | same checks | failed: closed gravity steps -> impact at the switch (98019); gravity steps with contact -> pinching at the front-cranial corner in inverse gravity (98021) |
-| C4 | evaluation, variant A with contact, viewer | | not done (no stable contact run) |
+| C3 | real pig: same, gravity (inverse + forward) and 12 mmHg on the free inner wall | same checks | first day failed (final state: points 21 and 25): closed gravity steps -> impact at the switch (98019); gravity steps with contact -> pinching at the front-cranial corner in inverse gravity (98021) |
+| C4 | evaluation, variant A with contact, viewer | | done (points 17 to 25) |
 
 Kidneys for the attachment: nnInteractive, prompts `outputs/bano03/prompts/pre_kidneys.json` (one coronal box and one
 point per kidney, placed on the CT by eye, not from manual labels). The left mask probably includes some tissue next
-to the kidney (283 vs 226 mL); it only defines the attachment area, which is also limited to the back half of the
+to the kidney; it only defines the attachment area, which is also limited to the back half of the
 interface (posterior of the block centroid of each axial slice), within `contact.tie_margin_mm`.
 
 C2 attempts on the synthetic torso (2026-12-22):
@@ -287,7 +422,7 @@ C3 on the real pig (2026-12-22):
    So the deviation "gravity steps with the cut closed" does not work with contact.
 2. Job 98021 (`full_contact_g`, gravity steps with contact, as Bano): inverse gravity failed at step 15 (load
    0.22, speed 149 mm/s): 29 inverted tets (21 viscera, 5 wall, 3 diaphragm), all at the front-cranial corner
-   (x -109..78, y -309..-250, z -1336..-1257): the viscera are pushed against the front wall (gravity reversed)
+   (position in the private log): the viscera are pushed against the front wall (gravity reversed)
    and get pinched where it meets the diaphragm. Same pattern as C2 attempt 2 on the synthetic torso.
    State at `outputs/bano03/sim/full_contact_g/fail_state.npz`.
 
@@ -329,7 +464,7 @@ main cause of the failures. One change at a time:
    | exact (`s3_p_exact_c1000`, job 98031) | 1.0, full duration | 18 wall, 0 viscera | max 1.5 mm, 2 nodes > 1 mm |
 
    All 18 tets of the exact run are in one spot of the lateral front wall that balloons after full load is reached.
-   The modelled wall is 9-11 mm there. On the pre CT the viscera block reaches into the abdominal wall at this spot
+   The modelled wall is thin there. On the pre CT the viscera block reaches into the abdominal wall at this spot
    (image `thin_wall_spot_pre.png`, numbers in the local findings), so this is a segmentation error of the pre
    regions. The regions were not changed (decision open).
    The penetration comes from the 0.5 mm contact distance on decimated surfaces; next test: 1.0 mm (= initial gap).
@@ -394,10 +529,9 @@ main cause of the failures. One change at a time:
    on the pre CT only, started from the old mask (`"init"` in the prompt file, new in `bano_nnint.py`) plus 9 negative
    points in the front-left wall muscle. `scripts/bano_wallfix.py` takes only the wrong patch out of the old mask, adds
    nothing and writes new files; the masks in use are unchanged. No post CT and no manual labels were used.
-   Finding: the spot is the middle of one connected leak (213 mL of wall counted as viscera, up to 25 mm deep, with a
-   straight cut edge that looks like a tile border of the automatic segmentation). Two versions: `wallfix_narrow` (only
-   the spot, 110 mL) and `wallfix_wide` (the whole leak, 213 mL). Wall at the spot: 7 mm before, 22-28 mm after. The narrow
-   version leaves steps at its border and a 6-7 mm wall directly cranial of it.
+   Finding: the spot is the middle of one connected leak (wall counted as viscera, with a straight cut edge that looks like a tile border of the
+   automatic segmentation). Two versions: `wallfix_narrow` (only the spot) and `wallfix_wide` (the whole leak). Both give a wall of normal thickness at the
+   spot; the narrow version leaves steps at its border and a thin wall directly cranial of it.
    Control: an independent nnInteractive mask with new boxes (`wallcheck_d`, never used in the model) gives nearly the
    same inner wall. It shows the same type of mistake at other places (listed in the local findings, NOT changed). One of
    them lies exactly where the worst nodes went through the wall in point 11.
@@ -418,17 +552,16 @@ main cause of the failures. One change at a time:
    - `iw_tied`: the tied comparison run with the flags of `full_smooth2`.
    New rest criterion for the hold (`--stop-motion 0.1`): stop when 99 % of the nodes moved less than 0.1 mm in the last
    0.5 s. The old one (every node slower than 0.2 mm/s) is never reached in contact because single nodes jitter.
-   Stiffness values, 12 mmHg and the pressure area are unchanged. Attachment checked on the new mesh: 2 patches, 301 cm2 (old
-   270), median 1.7 and max 9.9 mm from the kidneys, all kidney voxels inside the viscera region, psoas outside.
+   Stiffness values, 12 mmHg and the pressure area are unchanged. Attachment checked on the new mesh: 2 patches at the kidneys, all kidney voxels inside the viscera region, psoas outside.
    Evaluation: point 17.
 
 16. **Bowel loops in the post mask, and the volume check (post mask approved by Adrian, 2026-12-23).** Thin-walled, gas-filled bowel
    loops that float in the CO2 now belong to the viscera (nnInteractive, post CT only; `bano_regions.py build_post --loops`).
-   Evaluation gas volume (cavity minus viscera): 6.63 -> 6.43 L. The CO2 measured by density stays 6.28 L, it never
-   contained the big loop. A few loops of some mL each in the caudal part are still outside or cut.
-   `scripts/bano_volume_check.py` compares both masks: viscera pre 9.22 L, post 8.49 L; without bowel gas 8.73 and 8.06 L.
+   The evaluation gas volume (cavity minus viscera) gets a little smaller by this; the CO2 measured by density stays the same, it never contained the big loop.
+   A few small loops in the caudal part are still outside or cut. `scripts/bano_volume_check.py` compares both masks: the viscera are smaller in the post CT, also
+   without bowel gas (numbers: local handover).
    Both masks have the same pelvic limit, reach the diaphragm dome, and contain both kidneys and the bladder.
-   **Limitation:** 0.67 L (8 %) without gas remains, not forced to match. Most of it lies in the cranial half (liver,
+   **Limitation:** this difference remains and is not forced to match. Most of it lies in the cranial half (liver,
    stomach), where the visible organ cross-section is smaller in the post CT and both masks follow the organ edge. The
    caudal part has slightly more in the post CT. The cause is not proven. Hypotheses [A]: less blood in liver and spleen
    under pressure, tissue moved past the pelvic limit, remaining segmentation error.
@@ -482,8 +615,8 @@ main cause of the failures. One change at a time:
    settings of `iw_contact` plus the two options above.
 
    **Result (2026-12-24, 18:40): the fix removes the old error, but two viscera tets now collapse.** Both runs finished (4.6 h and
-   4.2 h, 12 CPUs). No viscera node is on the wrong side of the wall any more. The same two neighbouring tets (20215, 21238, near the
-   diaphragm) flip back and forth until the end in both runs, not in the run before the fix. They hang on one surface node (10636)
+   4.2 h, 12 CPUs). No viscera node is on the wrong side of the wall any more. The same two neighbouring tets (near the
+   diaphragm) flip back and forth until the end in both runs, not in the run before the fix. They hang on one surface node
    that belongs to no other tet: its neighbours stay at the wall, it moves inwards, and the surface folds flat there.
    - 98146 Bano: passes the rule only because its last step has no inverted tet (30 of the last 100 steps have 2). Marked "passed
      at the last step only, not stable". Not a clean pass.
@@ -572,10 +705,9 @@ main cause of the failures. One change at a time:
 
    `gt_new1` was submitted before the control showed that node 10341 slips only at 0.20 s, so alone it does not cover that place.
    `gt_new1b` does, but it runs in parallel to the first hours of the gravity step 98191 and not before it, because submitted jobs were not to be
-   touched. If it fails, the gate of the gravity step decides, as planned. The gate script of 98188 crashed (segmentation fault on corellia); it was repeated by hand.
+   touched. If it fails, the gate of the gravity step decides, as planned. The gate script of 98188 crashed (segmentation fault); it was repeated by hand.
 
-   **Rescue job** 98202 (`slurm/bano_rescue.sbatch`, new file): starts only if 98191 does not end cleanly. If only a program crashed (seen twice on
-   corellia), it repeats the gate and submits the rest of the chain again, once. If gravity really failed its rule, it starts nothing.<!-- /gt -->
+   **Rescue job** 98202 (`slurm/bano_rescue.sbatch`, new file): starts only if 98191 does not end cleanly. If only a program crashed (seen twice), it repeats the gate and submits the rest of the chain again, once. If gravity really failed its rule, it starts nothing.<!-- /gt -->
 
    **Rule for a slightly missed gravity step (Adrian, before the run):** if only the 1 mm rule is missed, by at most 5 viscera nodes, none
    deeper than 3 mm, and no tet is inverted, Bano and variant A still run, but are labelled "FAILED: gravity step"
@@ -618,13 +750,11 @@ Written by the last job of the chain, 2026-12-26 12:16:
 - Short test, load of variant A (`test_sc_A`): passed.
 <!-- result sc: end -->
 
-   **Why both full contact runs failed (2026-12-26, read from the saved states, no new run).** In both runs the same single viscera node (10201)
-   went through the wall during the pressure ramp and stayed there: Bano from t = 1.5 s, final depth 1.89 mm; variant A from t = 1.3 s,
-   final depth 1.14 mm (largest 2.1 mm). All other criteria were met (no inverted tets, at rest, gravity step passed).
-   About 14 mm away (mesh edges there are about 10 mm), wall node 3400 was already 2.21 mm inside the viscera at the end of the gravity step. It was
-   pulled to about 7 mm during the ramp, and node 10201 went through at about the time of this maximum. Probable link, not tested: the overlap at node 3400 comes first.
-   The short tests did not show it: they start at t = 1.4 s from the shape of an old run.
-   Wall nodes inside the viscera at the end: 1 node (3400) in both runs, 5.36 mm (Bano) and 4.78 mm (variant A).
+   **Why both full contact runs failed (2026-12-26, read from the saved states, no new run).** In both runs the same single viscera node went through the wall during
+   the pressure ramp and stayed there. All other criteria were met (no inverted tets, at rest, gravity step passed). One or two mesh edges away, a wall node was already inside
+   the viscera at the end of the gravity step and was pulled further in during the ramp; the viscera node went through at about the time of this maximum. Probable
+   link, not tested: the overlap of the wall node comes first. The short tests did not show it: they start at t = 1.4 s from the shape of an old run.
+   Node numbers, depths and times: local findings.
    **Case 03 ends here:** no further run and no further fix.
 
 22. **Debug viewer** (2026-12-25, `insufflation/debug_viewer.py`, new file; reads saved files only, starts no simulation, writes nothing).
@@ -676,7 +806,7 @@ Written by the last job of the chain, 2026-12-26 12:16:
      `bano_innerwall.py` (pre), `bano_regions.py build`, `bano_eval.py register`, `bano_innerwall.py` (post), `bano_regions.py build_post`, `bano_volume_check.py`,
      `bano_mask_check.py`. State and numbers: `docs/local/phase-1-track-a-findings.md`.
 
-25. **Case 10, full chain with the final settings of case 03** (2026-12-27; jobs run without a session).
+25. **Case 10, full chain with the final settings of case 03** (2026-12-27 to 2026-12-28).
    - **Out-of-memory kills of 2026-12-26: no damage.** Both killed processes were a display script that only writes pictures to a temporary folder. All 110 files
      of case 10 were read completely, and the CT cache is identical to the source volumes.
    - **Masks approved** (Adrian, pre and post, free air counted as viscera) **and frozen:** `outputs/bano10/final_masks/`, checksums in `configs/bano10_final_masks.sha256`,
@@ -694,15 +824,15 @@ Written by the last job of the chain, 2026-12-26 12:16:
    - **Limitations of case 10:** free air in the pre CT counted as viscera; opening in the abdominal wall; pig lies rolled; viscera mask smaller in the post CT;
      wall nodes inside the viscera are reported but no pass rule.
 
-   | Job | What | Starts |
+   | Job | What | State |
    |---|---|---|
-   | 98491 | gravity with contact, `sc_gravity` (13.6 h in case 03) | running since 2026-12-27, 14:01 |
+   | 98491 | gravity with contact, `sc_gravity` | **done, passed** (2026-12-28, 04:45, 14.7 h) |
    | 98492 | bonded run, `nw_tied` | **done, passed** (2026-12-27, 14:27) |
-   | 98493 / 98494 | Bano with contact `sc_contact` / variant A `sc_contact_A` (about 4 h each in case 03) | if gravity passes or misses only slightly |
+   | 98493 / 98494 | Bano with contact `sc_contact` / variant A `sc_contact_A` | **done, both FAILED** the 1 mm rule |
    | 98495 | "do nothing" | **done** |
-   | 98496 | diagnosis of the gravity step | after 98491 |
-   | 98497 / 98498 / 98499 | evaluation of bonded (**done**) / Bano / variant A, also if failed | after each run and 98495 |
-   | 98500 | final report, result block below, table next to case 03, short diagnosis of failed runs (`scripts/bano_compare.py`) | after everything |
+   | 98496 | diagnosis of the gravity step | **done** |
+   | 98497 / 98498 / 98499 | evaluation of bonded / Bano / variant A | **done** |
+   | 98500 | final report, result block below, table next to case 03, short diagnosis of failed runs (`scripts/bano_compare.py`) | **done** (2026-12-28, 09:40) |
 
    **Result** (written by the last job; table with case 03 next to case 10 in `outputs/bano10/eval_final/compare.md` and in the local findings):
 <!-- result case10: start -->
@@ -718,28 +848,6 @@ Written by the last job of the chain, 2026-12-28 09:40:
    wall during the pressure ramp. After that the contact holds it on the wrong side at exactly the contact distance (1.0 mm). This distance equals the limit of the rule, so
    the rule is missed only by rounding. The slip itself is real: the node should not be inside the wall at all. Everything else was met: gravity passed, no inverted tets,
    at rest, 12 mmHg reached. The rule stays unchanged and the runs count as failed; no fix, no new run.
-   **State 2026-12-28:** all jobs of case 10 are finished.
-
-   **How to resume:** `squeue --me`. If the last job is gone, everything is written: `outputs/bano10/eval_final/report.md` and `compare.md`, and the block above (not committed).
-   Write again (env `sofa`, `export BANO_CONFIG=configs/bano_case10.yaml BANO_OUT=outputs/bano10`): `python scripts/bano_report.py table`, `python scripts/bano_report.py docs`,
-   `python scripts/bano_compare.py`. Logs: `outputs/bano10/logs/`. While jobs wait, do not edit `scripts/`, `slurm/`, `configs/` or `insufflation/` (except the debug viewer).
-
-**How to resume (state 2026-12-25, 02:35):** work on case 03 ends with this chain: no further fix and no further run for case 03.
-1. `squeue --me`. If the final job is gone, everything is finished: the result block above and `outputs/bano03/eval_final/report.md` are written
-   by the jobs (not committed). The fixed text of the report comes from `notes.md`. Write again: `python scripts/bano_report.py table`,
-   then `python scripts/bano_report.py docs` (env `sofa`).
-2. Logs: `outputs/bano03/logs/step-<job>.out`, `eval-<job>.out`, `outputs/bano03/sim/<run>/log.txt`.
-3. Do not edit `scripts/`, `insufflation/`, `slurm/` or `configs/` in this worktree while jobs wait: they read the files when they start.
-4. No change of pressure, stiffness, masks or the 1 mm rule, no case 10, no push.
-
-**How to resume stage 6 (state 2026-12-22 23:05):** check job 98021. If `outputs/bano03/sim/full_contact_g/checks.json`
-passes (0 inverted, at rest, < 1 mm inside): make the table with `scripts/bano_table_contact.py` (sofa env; do nothing / Bano tied /
-A tied / `full_contact_g` / `full_contact_g_pvisc`, metrics from `outputs/bano03/eval/result_*.json`, inside-wall
-depth with `contact_mesh.points_in_tets`), put it into the local report, restart the viewer
-(`.venv/bin/python -m insufflation.bano_viewer --port 8082`; the chain already packed the runs). If it fails in
-the inverse gravity step: same diagnosis as for C2 (labels and positions of the inverted tets / inside nodes).
-Other ideas for the switch problem: close the gap in the gravity state (gap 0 at the start of insufflation), or
-start insufflation with strong damping for the first steps.
 
 Contact solver notes: `GenericConstraintSolver` no longer exists in SOFA 26.06 (use `BlockGaussSeidelConstraintSolver`).
 `LinearSolverConstraintCorrection` with SparseLDL did not finish one step in 150 s (thousands of contacts: each needs
@@ -762,5 +870,4 @@ tied, a deviation from Bano). Stop rule: if contact is not stable after about a 
   (`insufflation/bano_viewer.py`, viser): tab 3D (pre → inflated slider, error colours, ground-truth surfaces),
   tab CT (pre / registered post with regions), tab Numbers (metric table with Bano's values).
 
-Contact (Bano's separate bodies with collision) is **not** implemented; the tied fallback is used everywhere. See the
-local report for why and what is left.
+These tools belong to the first, bonded runs of case 03. The final evaluation and the debug viewer are in START HERE, sections 3 and 4.
