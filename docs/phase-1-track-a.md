@@ -14,9 +14,11 @@ method (stages 0 to 5) and history (stage 6, points 1 to 25); look things up the
 ## 1. Current state
 
 - **Case 03 and case 10 are both finished.** No job is running or waiting, nothing has to be cleaned up.
-- **There is no valid contact run yet.** In both cases Bano's model with contact and variant A FAILED the 1 mm rule, by one single viscera node per run.
+- **For track B (Daria): `docs/handover-track-a.md`** (files, formats, results, new pig).
+- **No contact run passes the strict rule.** In both cases Bano's model with contact and variant A FAILED the 1 mm rule, by one single viscera node per run.
 - Case 03 is **closed** (Adrian): no further run and no further fix. For case 10 no fix and no repeat was allowed either. What comes next is Adrian's decision (section 8).
-- Git: everything is committed locally. `origin/sim-phase1-track-a` ends at `76c1859` (final result of case 03); the later commits are not pushed.
+- **All contact runs are "usable"** (second, weaker state, see section 2). It was extended to the main runs after the results were known, so it never replaces the strict rule.
+- Git: everything is committed locally, Adrian pushes. Experiments after the hand-over are on the branch `sim-viscera-experiments`, in its own worktree folder.
 
 ## 2. Final results
 
@@ -25,8 +27,13 @@ method (stages 0 to 5) and history (stage 6, points 1 to 25); look things up the
 | "Do nothing" (pre CT surfaces, reference) | `baseline_pre` | evaluated | evaluated |
 | Bano, viscera bonded to the wall (no contact) | `nw_tied` | **passed** | **passed** |
 | Gravity with contact | `sc_gravity` | **passed** | **passed** |
-| Bano with contact | `sc_contact` | **FAILED** the 1 mm rule | **FAILED** the 1 mm rule |
-| Variant A with contact (12 mmHg also on the viscera, deviation from Bano) | `sc_contact_A` | **FAILED** the 1 mm rule | **FAILED** the 1 mm rule |
+| Bano with contact | `sc_contact` | **FAILED** the 1 mm rule, usable | **FAILED** the 1 mm rule, usable |
+| Variant A with contact (12 mmHg also on the viscera, deviation from Bano) | `sc_contact_A` | **FAILED** the 1 mm rule, usable | **FAILED** the 1 mm rule, usable |
+
+**Two states per run** (`scripts/bano_two_states.py`, writes only `eval_final/states.md` and `.json`):
+- **Strict pass:** the unchanged rule (section 7, rule 1).
+- **Usable:** 12 mmHg reached, at rest, no inverted tets, at most 5 viscera nodes inside the wall (counted at any depth), none deeper than 3 mm. Before, this limit existed only for the
+  gravity step. **It was extended to the main runs on 2026-12-28, after the results were known.** The bonded runs have no contact, so neither state judges their penetration.
 
 All four failed runs reached 12 mmHg, came to rest and have no inverted tets in the final hold. Only one viscera node per run slipped through the wall during the pressure ramp:
 - **Case 03:** the same node in both runs. A wall node close to it was already inside the viscera after the gravity step. Probably linked, not tested.
@@ -381,7 +388,7 @@ C2 attempts on the synthetic torso (2026-12-22):
    torso (18 L cavity, wide flat front) cannot carry 12 mmHg with Bano's wall E = 24 kPa; the tied synthetic run
    without contact also failed (`synth_pressure`). Not a contact problem.
 9. For the synthetic test only, the wall E is raised x3 (72 kPa, `--E-wall`), so the deformation is in the range of
-   the real pig (front lift ~50 mm). Own choice for the regression test; the real runs keep Bano's values.
+   the real pig. Own choice for the regression test; the real runs keep Bano's values.
    `synth_contact_p8` (default contact settings) and job 98014 `synth_contact_p9` (ramp 3 s, alarm 6 mm): both
    reach 12 mmHg, **at rest (p99 speed 0.07 mm/s), 0 inverted tets**, cavity 18.4 -> 23.7 L, lift 46 mm; but 17
    of ~2000 viscera nodes end 1-4.4 mm inside the wall (p99 0.07 mm), all at one corner (back right, viscera
@@ -848,6 +855,31 @@ Written by the last job of the chain, 2026-12-28 09:40:
    wall during the pressure ramp. After that the contact holds it on the wrong side at exactly the contact distance (1.0 mm). This distance equals the limit of the rule, so
    the rule is missed only by rounding. The slip itself is real: the node should not be inside the wall at all. Everything else was met: gravity passed, no inverted tets,
    at rest, 12 mmHg reached. The rule stays unchanged and the runs count as failed; no fix, no new run.
+
+26. **Preparation of the merge with track B** (2026-12-28, no merge, no new run, no frozen file touched).
+   - **Same structure in both pigs:** all files that track B needs have the same folders, names, keys, types and axis order in `outputs/bano03` and `outputs/bano10`. Remaining differences,
+     none of them needed for the hand-over:
+
+     | Where | Difference |
+     |---|---|
+     | `eval_final/result_*.json` | case 03 also has `metric_incl_pelvis` and `z_range_incl_pelvis` (second range for older meshes); use `metric` in both |
+     | `cache/work_*.npz` | case 03 also has the manual labels 22 to 30; case 10 has none |
+     | `sim/nw_tied/` | case 10 also has the states of the gravity checks (`gravity_frames_it*`, `diag_gravity_check_it*`), written by a newer script version |
+     | `eval_final/compare.md` | only in case 10 (both pigs side by side) |
+     | names of the masks before freezing (`seg/`, `prompts/`), older runs, meshes and `eval/`, `viewer/`, `diagnosis/` | case 03 has more history; only `final_masks/` counts |
+     | `final_masks/` | same files, all read-only; in case 03 the folder itself is read-only too |
+
+   - **Track B:** after `git fetch` there is no `sim-phase1-track-b` on `origin` (branches: `main`, `simulation`, `Kick-off`, `Reconstruction`, `DA3`, this one). So no difference to `quick_eval.py`
+     can be listed yet. Compare as soon as the branch exists: `git diff origin/sim-phase1-track-a origin/sim-phase1-track-b --stat`.
+   - **What to compare with `quick_eval.py`:** registration (rigid, trimmed ICP, spine and pelvis, 30 mm window around the midline or `eval.reg_mid_x_mm`); direction of the distance (each simulated
+     vertex to the closest point of the real surface, vertices + 1 sample per mm²; the reverse direction is stored too); evaluated z-range (abdominal block to top of the thoracic block, 20 mm
+     away from the scan ends); mean over vertices, not weighted by area; masks smoothed (sigma 0.7 voxel) before marching cubes. Different choices here change the mm values.
+   - **Possible conflicts:** against `simulation` this branch adds files and changes only `pyproject.toml` (+ `pyyaml`) and `uv.lock`; a track B branch from `simulation` conflicts there if it also adds
+     packages (keep both lines, then `uv lock`). `docs/phase-0.md` section 8 planned `insufflation/registration.py` and `insufflation/evaluation.py` for track B: no such file here, so no clash.
+     Tested without merging (`git merge-tree`): `Kick-off`, `Reconstruction` and `DA3` conflict with this branch in `.gitignore`, `.python-version`, `pyproject.toml`, `uv.lock` (separate history since `main`).
+     Keep the data rules of our `.gitignore` in every resolution.
+   - **Who uses `quick_eval.py`:** `bano_eval.py`, `bano_mask_check.py`, `bano_region_error.py`, `bano_pack_viewer.py`, `debug_viewer.py`. If track B's evaluation replaces it, keep these functions or change the five files.
+   - Coordinates of case 03 that were still in `scripts/bano_innerwall.py` moved to the private config (same values).
 
 Contact solver notes: `GenericConstraintSolver` no longer exists in SOFA 26.06 (use `BlockGaussSeidelConstraintSolver`).
 `LinearSolverConstraintCorrection` with SparseLDL did not finish one step in 150 s (thousands of contacts: each needs

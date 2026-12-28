@@ -23,8 +23,7 @@ from scipy import ndimage as ndi
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from insufflation.bano import load_config, load_work, out_dir, save_json  # noqa: E402
 
-# x0 x1 y0 y1 z0 z1 (LPS mm), read on the raw CTs of case 03; other cases: regions.back_box.<phase> in docs/local, or no box
-BACK_BOX = {"pre": (-75, 75, -215, -120, -1812, -1545), "post": (-90, 75, -215, -120, -1812, -1545)}
+# back box: x0 x1 y0 y1 z0 z1 (LPS mm), read on the raw CTs: regions.back_box.<phase> in docs/local/<config>.local.yaml, or no box
 
 
 def fill(m):
@@ -56,7 +55,7 @@ def main():
         keep |= m & (np.bincount(lab.ravel())[lab] * ml >= 1.0)
     new = (f[0].astype(np.int8) + f[1] + f[2]) >= 2
     c = [org[i] + np.arange(old.shape[i]) * sp[i] for i in range(3)]
-    bb = cfg["regions"].get("back_box", {}).get(a.phase) or (BACK_BOX[a.phase] if cfg["case"].endswith("trial_03") else None)
+    bb = cfg["regions"].get("back_box", {}).get(a.phase)
     box = np.zeros(old.shape, bool)
     if bb:
         b = np.array(bb, float).reshape(3, 2)
