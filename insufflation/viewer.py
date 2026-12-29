@@ -286,7 +286,7 @@ def main() -> None:
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--case", default="211116_animal_trial_10", help="case shown at start")
-    ap.add_argument("--cases", default="211116_animal_trial_10,210914_animal_trial_03",
+    ap.add_argument("--cases", default=None,
                     help="comma-separated cases offered in the case switch (not with --classic)")
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--mesh-faces", type=int, default=150_000)
@@ -294,8 +294,14 @@ def main() -> None:
                     help="3d = first version (12.12.), gas cavity not detected when it leaks to the outside")
     ap.add_argument("--classic", action="store_true",
                     help="first look (12.12.): light theme, opaque 3D slices on by default, 2D views at the bottom")
+    ap.add_argument("--registration", action="store_true", help="Track B review for --case and optional --cases")
+    ap.add_argument("--ground-truth", action="store_true", help="Single-case native post candidate review")
+    ap.add_argument("--candidate-source", choices=["initial", "fallback", "nninteractive", "refined"], default="initial")
     args = ap.parse_args()
-    cases = [args.case] if args.classic else list(dict.fromkeys([args.case, *args.cases.split(",")]))
+    if args.ground_truth and (args.classic or args.registration or args.cases):
+        ap.error("--ground-truth uses --case only, with native post layers")
+    extra = args.cases or (args.case if args.registration or args.ground_truth else "211116_animal_trial_10,210914_animal_trial_03")
+    cases = [args.case] if args.classic else list(dict.fromkeys([args.case, *extra.split(",")]))
 
     cache = CaseCache(args)
     cur = {"id": args.case}
@@ -726,8 +732,17 @@ def main() -> None:
         set_view(client, None)
 
     # ================= case switch =================
+    remove_registration = None
+
     def apply_case(st: dict) -> None:
+        nonlocal remove_registration
         with lock:
+            if args.registration:
+                from .registration_viewer import add_registration
+                if remove_registration:
+                    remove_registration()
+                    remove_registration = None
+                remove_registration = add_registration(server, tabs, st, PLANES, WINDOWS, window)
             g_intro.content = intro_md(st)
             maxshape = np.max([d["ct"].data.shape for d in st["data"].values()], axis=0)
             for name, p in PLANES.items():
@@ -775,7 +790,13 @@ def main() -> None:
 
         g_case.on_update(on_case)
 
+    if args.registration or args.ground_truth:
+        for control in (*g_body.values(), *g_gas.values(), g_cam):
+            control.value = False
     apply_case(st0)
+    if args.ground_truth:
+        from .ground_truth_viewer import add_ground_truth
+        add_ground_truth(server, tabs, st0, args.candidate_source)
     refresh_logs()
     print(f"viewer ready on port {args.port}", flush=True)
     cache.preload([c for c in cases if c != args.case])
