@@ -1,4 +1,7 @@
-# FoundationStereo on rectified stereo pairs (human cases)
+# FoundationStereo on rectified stereo pairs (human cases): defaults for scripts/vision/stereo_depth.py
 model: foundation-stereo
-checkpoint: null
-max_depth_mm: 300
+checkpoint: null          # null: FOUNDATION_STEREO_CKPT, configs/paths.yaml or the submodule (third_party/README.md)
+valid_iters: 32           # refinement steps; 16 is faster and slightly coarser
+hierarchical: auto        # coarse-to-fine inference; auto = on above 1000 px image width
+scale: 1.0                # shrink the rectified pair first (< 1 saves GPU memory and time)
+max_depth_mm: null        # drop farther points from cloud and colours; ~300 for laparoscopy, null for the demo pair

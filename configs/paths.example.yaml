@@ -2,3 +2,4 @@
 # INSUFFLATION_DATA_ROOT overrides data_root if set.
 data_root: data                                    # one <case>/ folder per case
 output_root: outputs                                # runs/, figures/ go here
+foundation_stereo_ckpt: null                      # FoundationStereo weights (.pth), see third_party/README.md
