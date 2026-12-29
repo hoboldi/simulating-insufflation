@@ -44,6 +44,7 @@ Naming: `a_to_b.apply(p)` moves points from frame `a` into frame `b`. This is th
 | `scripts/vision/unproject_to_ct.py` | the full run: poses, rays, CT points, figures (Slurm) |
 | `scripts/vision/explain_chain.py` | prints the four poses for one frame, follows a pixel to the CT and back, checks against the dataset (login node is fine) |
 | `scripts/vision/show_slices.py` | CT slice views and a scroll GIF (compute node) |
+| `scripts/vision/video_vs_ct.py` | side-by-side movie: video left, CT seen from the tracked pose right (Slurm, CPU) |
 | `src/insufflation/data/cases.py` | `AtlasCase`: loads a case folder |
 | `src/insufflation/data/poses.py` | `FramePoses` and the pose loaders |
 | `src/insufflation/data/ct.py` | `CTVolume`: HU lookup, ray walking, surface normals |
@@ -51,6 +52,7 @@ Naming: `a_to_b.apply(p)` moves points from frame `a` into frame `b`. This is th
 | `src/insufflation/geometry/transforms.py` | `Pose` |
 | `src/insufflation/viz/video_ct.py` | overlay, CT slices, 3D scene |
 | `cluster/slurm/unproject_to_ct.sbatch` | CPU job for the full run |
+| `cluster/slurm/video_vs_ct.sbatch` | CPU job for the side-by-side movies |
 
 ## Run
 
@@ -62,3 +64,25 @@ CASE_DIR=data/<case>/<case>_training sbatch cluster/slurm/unproject_to_ct.sbatch
 ```
 
 Results go to `outputs/porcine/<case>/unproject_to_ct/` (gitignored, stays on the cluster).
+
+## Side-by-side movies
+
+```bash
+CASE_DIR=data/<case>/<case>_training sbatch cluster/slurm/video_vs_ct.sbatch --run 16:0:294       # clip 16, frames 0-294
+CASE_DIR=data/<case>/<case>_training sbatch cluster/slurm/video_vs_ct.sbatch --run 37 --every 2    # whole clip, real time
+```
+
+Output: `outputs/porcine/<case>/video_vs_ct/*.mp4` (H.264). About 0.2-0.6 s per drawn frame on 2 CPUs.
+
+Key findings, case 10:
+
+- The pose chain is correct: it matches the dataset's export to 0.0001 mm / 0.0000°, and the image is not mirrored.
+- The timing is correct: image motion predicted from the poses matches the measured motion best at the 200 ms lag
+  (direction agreement 0.98).
+- The focal length is about right: rescaling it improves the match only slightly (best at 0.8-0.9).
+- The camera stays in the gas, also after the table tilt at 104:19 (clip 37).
+- The CT side moves in steps: poses update at about 12.5 Hz and are not interpolated yet.
+- What still differs is mostly real tissue change (bowel, breathing, instruments, gravity) and the CT's limits
+  (~1 mm voxels, touching bowel loops merge).
+- The close-up view magnifies small placement errors: 1 mm at 3 cm depth is about 40 px.
+- For motion checks use DIS optical flow; Farneback measures only 8-19 % of the true motion on these frames.
