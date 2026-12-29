@@ -5,7 +5,7 @@ External model repos, tracked as git submodules pinned to a commit. Our edits to
 | Repo | Used for | Commit | Patch |
 |---|---|---|---|
 | Depth Anything 3 | monocular depth (`vision/depth/mono.py`) | `3d835ec1a5802d64a8b8b15f817a1ab54809bfe4` (submodule) | `patches/depth-anything-3.patch` |
-| FoundationStereo | stereo depth (`vision/depth/stereo.py`) | | |
+| FoundationStereo | stereo depth (`vision/depth/stereo.py`) | `6e8806816b533e4d13ddbb95ffa907b797060a62` (submodule) | none |
 
 ## Depth Anything 3
 
@@ -26,3 +26,29 @@ If you change the DA3 code, regenerate the patch so the change is tracked:
 ```bash
 git -C third_party/depth-anything-3 diff > third_party/patches/depth-anything-3.patch
 ```
+
+## FoundationStereo
+
+NVIDIA's stereo model (Wen et al., CVPR 2025): one rectified stereo pair in, a dense disparity map out. Used
+unchanged, so there is no patch. It is not a Python package (no `pyproject.toml`); `vision/depth/stereo.py`
+puts the submodule on `sys.path` and imports its `core` module directly. Set up once per machine:
+
+```bash
+git submodule update --init third_party/FoundationStereo
+```
+
+The weights are not in git (4.6 GB; FoundationStereo's own `.gitignore` already ignores `pretrained_models/`).
+Download them from the links in `third_party/FoundationStereo/readme.md` ("Model Weights"), keep the folder
+structure `<run>/cfg.yaml` + `<run>/model_best_bp2.pth`, and point the code at the `.pth`, first match wins:
+
+1. `--ckpt` on the command line,
+2. the `FOUNDATION_STEREO_CKPT` environment variable,
+3. `foundation_stereo_ckpt:` in `configs/paths.yaml` (gitignored, per machine),
+4. `third_party/FoundationStereo/pretrained_models/23-51-11/model_best_bp2.pth`.
+
+`23-51-11` is the ViT-L model (best, the default); `11-33-40` is the smaller ViT-S one. On the IFL cluster a copy
+of both is in `/home/guests/emilian_denkov/fstereo/FoundationStereo/pretrained_models/`.
+
+On first use the model downloads two backbones: `timm/edgenext_small` from the Hugging Face hub (cached in
+`HF_HOME`) and DINOv2 through `torch.hub` from GitHub (cached in `~/.cache/torch/hub`). The compute node needs
+internet for that once.

@@ -2,3 +2,6 @@
 	path = third_party/depth-anything-3
 	url = https://github.com/ByteDance-Seed/depth-anything-3.git
 	ignore = dirty
+[submodule "third_party/FoundationStereo"]
+	path = third_party/FoundationStereo
+	url = https://github.com/NVlabs/FoundationStereo.git
