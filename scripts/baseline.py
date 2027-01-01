@@ -21,18 +21,13 @@ def limits(root, case, policy):
     return max(planes)
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--case", required=True)
-    parser.add_argument("--candidate", choices=("primary", *CANDIDATES), default="primary")
-    parser.add_argument("--alignment", choices=["rigid", "identity"], default="rigid")
-    args = parser.parse_args()
-    root = REPO_ROOT / "outputs/track_b"
-    folder, q, reg, policy = candidate(root, args.case, args.candidate)
-    pelvic_z = limits(root, args.case, policy)
-    env = dict(s.split("=", 1) for s in (REPO_ROOT / ".env").read_text().splitlines() if "=" in s)
-    handover = Path(os.environ.get("TRACK_A_HANDOVER_ROOT") or env["TRACK_A_HANDOVER_ROOT"])
-    archive = handover / ("bano" + args.case[-2:]) / "final_masks/pre_labels.npz"
+def handover_root():
+    path = REPO_ROOT / ".env"
+    env = dict(s.split("=", 1) for s in path.read_text().splitlines() if "=" in s) if path.exists() else {}
+    return Path(os.environ.get("TRACK_A_HANDOVER_ROOT") or env["TRACK_A_HANDOVER_ROOT"])
+
+
+def load_pre(archive, reg):
     with np.load(archive) as data:
         lab, spacing, origin = data["labels"], data["spacing"], data["origin"]
     grid = reg["grids"]["pre"]
@@ -42,10 +37,23 @@ def main():
             or not np.allclose(spacing, stride*np.diag(affine)[:3])
             or not np.array_equal(lab.shape, np.ceil(grid["shape"]/stride))):
         raise ValueError("Wrong baseline grid")
-    block = lab == 3
-    k0 = int(np.flatnonzero(block.any((0, 1)))[0])
+    k0 = int(np.flatnonzero((lab == 3).any((0, 1)))[0])
     k1 = int(np.flatnonzero((lab == 4).any((0, 1)))[-1])
-    pre_range = origin[2] + np.array([k0, k1])*spacing[2]
+    return lab, spacing, origin, origin[2] + np.array([k0, k1])*spacing[2]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--case", required=True)
+    parser.add_argument("--candidate", choices=("primary", *CANDIDATES), default="primary")
+    parser.add_argument("--alignment", choices=["rigid", "identity"], default="rigid")
+    args = parser.parse_args()
+    root = REPO_ROOT / "outputs/track_b"
+    folder, q, reg, policy = candidate(root, args.case, args.candidate)
+    pelvic_z = limits(root, args.case, policy)
+    archive = handover_root() / ("bano" + args.case[-2:]) / "final_masks/pre_labels.npz"
+    lab, spacing, origin, pre_range = load_pre(archive, reg)
+    block = lab == 3
     summary = dict(protocol="v1", case=args.case, candidate=q["mode"], source=q["source"],
                    selection=policy, approved=False, alignment=args.alignment, seed=SEED, units="mm",
                    pre_range_mm=pre_range.tolist(), pelvic_post_mm=float(pelvic_z),

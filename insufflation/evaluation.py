@@ -55,15 +55,21 @@ def dense_cloud(vertices, faces, excluded):
     return np.vstack((vertices[np.unique(f)], sampled))
 
 
-def load_target(folder, name, transform, alignment):
-    if name not in STRUCTURES or alignment not in ("rigid", "identity"):
+def target_mesh(folder, name):
+    if name not in STRUCTURES:
         raise ValueError("Unknown structure or alignment")
     with np.load(folder / "candidate_surfaces.npz") as s, np.load(folder / "cut_vertices.npz") as flags:
         excluded = flags[name + "_cut_v"]
         if name != "skin":
             with np.load(folder / "pelvic_vertices.npz") as pelvic:
                 excluded |= pelvic[name + "_pelvic_v"]
-        pts = dense_cloud(s[name + "_v"], s[name + "_f"], excluded)
+        return s[name + "_v"], s[name + "_f"], excluded
+
+
+def load_target(folder, name, transform, alignment):
+    if alignment not in ("rigid", "identity"):
+        raise ValueError("Unknown alignment")
+    pts = dense_cloud(*target_mesh(folder, name))
     return pts if alignment == "rigid" else apply(np.linalg.inv(transform), pts)
 
 
@@ -93,11 +99,17 @@ def measure(vertices, faces, excluded, roi, target, workers=1):
     eligible &= roi
     if not eligible.any() or not len(target):
         raise ValueError("No eligible comparison points")
+    return distances(vertices, eligible, cKDTree(target), workers)
+
+
+def distances(vertices, eligible, tree, workers=1):
+    if not eligible.any():
+        raise ValueError("No eligible comparison points")
     errors = np.full(len(vertices), np.nan)
-    d = cKDTree(target).query(vertices[eligible], workers=workers)[0]
+    d = tree.query(vertices[eligible], workers=workers)[0]
     errors[eligible] = d
     stats = dict(n=len(d), n_total=len(vertices), coverage=len(d)/len(vertices),
-                 mean=float(d.mean()), sd=float(d.std(ddof=0)), target_points=len(target))
+                 mean=float(d.mean()), sd=float(d.std(ddof=0)), target_points=tree.n)
     stats.update(zip(("min", "q1", "median", "q3", "p95", "max"),
                      np.percentile(d, [0, 25, 50, 75, 95, 100], method="linear").tolist()))
     return stats, errors, eligible

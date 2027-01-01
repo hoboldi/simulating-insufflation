@@ -54,3 +54,22 @@ targets from another candidate. The earlier threshold-only candidate lacks two r
   optimize, or select based on these differences. Store all numerical results and maps locally.
   Interactive error maps must use the same vertex errors, common colour limits in mm and a
   distinct excluded colour. No simulation results are required to test the baseline.
+
+## Simulation handover extension (v1.1)
+
+Score the archived Track A final and available start surfaces without changing them.
+Retain all referenced skin components for the primary protocol. With no explicit cap
+flags in the handover, proxy scan caps by proximity within one pre-label cell of the
+working grid edges at start (or current state if start is absent), and internal pelvic
+caps by proximity to the pre caudal plane at start. Exclude incident faces. Use the
+intersection of start and final eligible vertices for a paired comparison when archived
+topology matches. The gravity-only endpoint is diagnostic. Use Track A's archived
+status reports for final states and leave start and baseline status inapplicable.
+
+For the reverse diagnostic, query eligible referenced uncapped target vertices
+against a dense, uncapped source cloud with the same deterministic sampling rule.
+Build the source clouds once per case. The symmetric mean of the two directional
+means weights the directions equally. Neither diagnostic represents correspondence.
+Report final-state rankings by case, structure and candidate/alignment, regardless of
+strict status, alongside strict and usable flags. Pig 10 may receive a provisional
+designation based on the native CT audit before scoring. Keep the alternative.

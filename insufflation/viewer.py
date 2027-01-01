@@ -297,7 +297,12 @@ def main() -> None:
     ap.add_argument("--registration", action="store_true", help="Track B review for --case and optional --cases")
     ap.add_argument("--ground-truth", action="store_true", help="Single-case native post candidate review")
     ap.add_argument("--candidate-source", choices=["initial", "fallback", "nninteractive", "refined"], default="initial")
+    ap.add_argument("--evaluation", action="store_true", help="Cached Track B evaluation for all completed cases")
     args = ap.parse_args()
+    if args.evaluation:
+        from .evaluation_viewer import serve
+        serve(args.port, args.case)
+        return
     if args.ground_truth and (args.classic or args.registration or args.cases):
         ap.error("--ground-truth uses --case only, with native post layers")
     extra = args.cases or (args.case if args.registration or args.ground_truth else "211116_animal_trial_10,210914_animal_trial_03")

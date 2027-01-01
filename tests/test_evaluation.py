@@ -4,7 +4,9 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from insufflation.evaluation import common_roi, dense_cloud, load_target, measure, select
+from insufflation.evaluation import STRUCTURES, common_roi, dense_cloud, load_target, measure, select
+from scripts.compare_evaluation import sensitivity
+from scripts.evaluate import RUNS
 
 
 class EvaluationTests(unittest.TestCase):
@@ -62,3 +64,25 @@ class EvaluationTests(unittest.TestCase):
             measure(self.v,self.f,self.cut,self.cut,self.v)
         with self.assertRaises(ValueError):
             dense_cloud(self.v,self.f,~self.cut)
+
+    def test_sensitivity_preserves_rank_changes_and_signed_deltas(self):
+        def arm(values):
+            return {
+                run: {name: {"forward": {"mean": mean}, "improvement_mm": 4 - mean}
+                      for name in STRUCTURES}
+                for run, mean in zip(RUNS[:3], values)
+            }
+
+        summary = {
+            "selection": {"primary": "refined"},
+            "results": {
+                "refined": {"rigid": arm([3, 2, 1]), "identity": arm([2, 3, 1])},
+                "fallback": {"rigid": arm([6, 2, 1]), "identity": arm([7, 2, 1])},
+            },
+        }
+        check = sensitivity(summary)["skin"]
+        self.assertFalse(check["stable_ranking"])
+        self.assertFalse(check["consistently_beats_baseline"]["nw_tied"])
+        fallback = check["cells"]["fallback/identity"]
+        self.assertEqual(fallback["delta_from_primary_rigid_mm"]["nw_tied"], 4)
+        self.assertEqual(fallback["delta_from_same_candidate_rigid_mm"]["nw_tied"], 1)

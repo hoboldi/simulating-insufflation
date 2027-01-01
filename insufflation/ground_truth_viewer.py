@@ -91,7 +91,7 @@ def add_ground_truth(server, tabs, state, source="initial"):
                         f"/ground_truth/{version}/{name}", preview[name + "_v"] * .001, preview[name + "_f"],
                         color=COLORS[name], opacity=.30, side="double", visible=version == select.value)
         if audit:
-            gui.add_markdown("**No manual labels · primary unset.** Both variants share annotation guidance. "
+            gui.add_markdown("**No manual organ labels · anatomical review pending.** Both variants share annotation guidance. "
                              "Check roll, posterior muscle, diaphragm, kidneys, gas and the abdominal opening. "
                              "Review sites are heuristic. Switching variants keeps your slice.")
         if comparison or audit:
