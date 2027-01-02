@@ -58,6 +58,9 @@ Naming: `a_to_b.apply(p)` moves points from frame `a` into frame `b`. This is th
 | `src/insufflation/vision/depth/scale.py` | DA3 depth vs CT depth: scale error, relative error |
 | `src/insufflation/evaluation/metrics.py` | `CavitySurface`: signed distance of points to the wall of the insufflated cavity |
 | `src/insufflation/vision/reconstruction/fusion.py` | `VoxelGrid`: many frames' points fused into one sparse voxel grid |
+| `scripts/vision/reconstruct_aligned.py` | DA3 chunks of a few clips aligned to each other and fused into one wall |
+| `src/insufflation/vision/reconstruction/align.py` | small pose corrections per chunk, so overlapping walls coincide |
+| `src/insufflation/vision/reconstruction/tsdf.py` | many posed depth maps fused into one surface (TSDF) |
 | `src/insufflation/geometry/depth.py` | depth map <-> 3D points; reads a depth map along rays |
 | `src/insufflation/data/ct.py` (`cast_rays`) | CT depth for pixels (shared by both scripts) |
 | `cluster/slurm/run_depth.sbatch` | GPU job for `run_depth.py` |
@@ -196,3 +199,39 @@ Per source: `fused.npz` (the grid), `fused.ply` (CloudCompare/MeshLab, with a `f
 | `compared_with_ct_surface.all_voxels`, `.voxels_seen_in_5+_frames` | signed distance to the CT surface, fields as above |
 | `vs_ct_reconstruction.distance_to_ct_reconstruction_mm` | DA3 voxel to the nearest `ct` voxel |
 | `vs_ct_reconstruction.share_of_ct_reconstruction_covered_within_3mm` | how much of what the camera saw DA3 also has |
+
+## One wall (aligned chunks): the standard DA3 pipeline
+
+Above, every chunk sits where the tracking puts it, so the same wall appears many times, a few mm apart.
+`reconstruct_aligned.py` removes that in two stages: `depth` saves DA3's depth maps, `fuse` corrects each
+chunk's pose a little so that overlapping walls coincide (`align.py`), then averages them into one surface
+(`tsdf.py`). The tracked poses and DA3's pose-based scale stay in charge: corrections are held close to zero.
+
+The CT does not shape the surface. It is used to compare the result, to skip frames whose camera is outside
+its cavity (as `reconstruct_case.py`), and its registration places the surface in CT coordinates. With
+`--keep-all-frames` no frame is skipped: on these clips the result is practically the same (1063 frames
+instead of 998, gap 1.3 mm, 5.6 mm to the CT wall).
+
+```bash
+CASE_DIR=data/<case>/<case>_training
+d=$(sbatch --parsable cluster/slurm/reconstruct_aligned.sbatch depth --clips 0-12)
+sbatch --dependency=afterok:$d cluster/slurm/reconstruct_aligned.sbatch fuse --clips 0-12 --name aligned
+```
+
+Case 10, clips 0-12 (142 chunks, 998 frames fused). Gaps are measured on frames the solver did not see:
+
+| | As tracked | Aligned |
+|---|---|---|
+| wall gap between chunks, median / p90 | 4.4 / 11.3 mm | 1.3 / 4.9 mm |
+| same, between different clips | 4.5 / 11.3 mm | 1.5 / 5.7 mm |
+| surface with a second wall 4-20 mm away (`double_wall_share`) | 16% | 10% |
+| median distance to the CT wall | 5.8 mm | 5.6 mm |
+
+- **Only for clips between which the anatomy did not change** (default `--clips 0-12`, chosen on case 10;
+  choose again for other cases). From about clip 13 on, surgery has moved the
+  bowel: that is not one wall, and the CT is no longer a reference for it.
+- **Don't raise `--evidence` (30) much.** Without that limit the chunks agreed even better (1.0 mm) but had
+  turned by about 20 degrees, and the depth error against the CT tripled. Check `chunk_rotation_deg`.
+- **Scale is not corrected per chunk**: chunks can also agree at a wrong scale.
+- One shared hand-eye + time-offset correction (`--shared`) alone did not close the gaps (4.3 -> 4.1 mm),
+  and clips 0-9 and 10-12 asked for different ones. It is off by default.
